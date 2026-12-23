@@ -3,7 +3,11 @@
 
 #include "camera2d.h"
 
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QWidget>
+
+#include <deque>
 
 class Viewport : public QWidget {
     Q_OBJECT
@@ -28,7 +32,22 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
 private:
+    struct PanSample {
+        quint64 time;
+        QPointF position;
+    };
+
+    void advanceCamera();
+    bool isPanning() const;
+    void samplePan(QMouseEvent *event);
+    void finishPan();
+
     Camera2D camera;
+    QTimer animationTimer;
+    QElapsedTimer clock;
+    qint64 lastTick = 0;
+
+    std::deque<PanSample> panSamples;
     QPointF lastMousePosition;
     bool leftDown = false;
     bool middleDown = false;

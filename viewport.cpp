@@ -10,6 +10,63 @@ Viewport::Viewport(QWidget *parent, Camera2D camera):
     camera(camera) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+
+    clock.start();
+    animationTimer.setTimerType(Qt::PreciseTimer);
+    animationTimer.setInterval(8);
+    connect(&animationTimer, &QTimer::timeout, this, &Viewport::advanceCamera);
+
+    if (this->camera.isAnimating()) {
+        animationTimer.start();
+    }
+}
+
+void Viewport::advanceCamera() {
+    const qint64 now = clock.nsecsElapsed();
+    const double dt = (now - lastTick) * 1e-9;
+    lastTick = now;
+
+    if (!animationTimer.isActive()) {
+        return;
+    }
+
+    camera.update(dt);
+    update();
+
+    if (!camera.isAnimating()) {
+        animationTimer.stop();
+    }
+}
+
+bool Viewport::isPanning() const {
+    return middleDown || (leftDown && handTool);
+}
+
+void Viewport::samplePan(QMouseEvent *event) {
+    const quint64 now = event->timestamp();
+    while (!panSamples.empty() && now - panSamples.front().time > 50) {
+        panSamples.pop_front();
+    }
+    panSamples.push_back({now, event->position()});
+}
+
+void Viewport::finishPan() {
+    if (panSamples.size() < 2) {
+        panSamples.clear();
+        return;
+    }
+
+    const auto &first = panSamples.front();
+    const auto &last = panSamples.back();
+    const double dt = (last.time - first.time) * 0.001;
+
+    if (dt >= 0.008) {
+        camera.fling((last.position - first.position) / dt);
+        if (camera.isAnimating() && !animationTimer.isActive()) {
+            animationTimer.start();
+        }
+    }
+    panSamples.clear();
 }
 
 void Viewport::paintEvent(QPaintEvent *) {
@@ -42,41 +99,78 @@ void Viewport::keyPressEvent(QKeyEvent *event) {
 
     event->accept();
     if (!event->isAutoRepeat()) {
+        const bool wasPanning = isPanning();
         handTool = key == Qt::Key_H;
+        if (wasPanning != isPanning()) {
+            panSamples.clear();
+        }
         emit shortcutPressed(key);
     }
 }
 
 void Viewport::mousePressEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton) {
-        leftDown = true;
-        lastMousePosition = event->position();
-        emit leftButtonPressed(event->position());
-    }
-    else if (event->button() == Qt::MiddleButton) {
-        middleDown = true;
-        lastMousePosition = event->position();
-        emit middleButtonPressed(event->position());
-    }
-    else {
+    if (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton) {
         QWidget::mousePressEvent(event);
         return;
+    }
+
+    advanceCamera();
+    camera.stopPan();
+    const bool wasPanning = isPanning();
+    const bool left = event->button() == Qt::LeftButton;
+    if (left) {
+        leftDown = true;
+    }
+    else {
+        middleDown = true;
+    }
+
+    if (!wasPanning) {
+        lastMousePosition = event->position();
+        panSamples.clear();
+        if (isPanning()) {
+            samplePan(event);
+        }
+    }
+
+    if (left) {
+        emit leftButtonPressed(event->position());
+    }
+    else {
+        emit middleButtonPressed(event->position());
     }
     event->accept();
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton) {
-        leftDown = false;
-        emit leftButtonReleased(event->position());
-    }
-    else if (event->button() == Qt::MiddleButton) {
-        middleDown = false;
-        emit middleButtonReleased(event->position());
-    }
-    else {
+    if (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton) {
         QWidget::mouseReleaseEvent(event);
         return;
+    }
+
+    const bool wasPanning = isPanning();
+    const bool left = event->button() == Qt::LeftButton;
+    if (left) {
+        leftDown = false;
+    }
+    else {
+        middleDown = false;
+    }
+
+    if (wasPanning && !isPanning()) {
+        advanceCamera();
+        camera.pan(event->position() - lastMousePosition);
+        lastMousePosition = event->position();
+        samplePan(event);
+        finishPan();
+        update();
+    }
+
+    if (left) {
+        emit leftButtonReleased(event->position());
+    }
+    else {
+        emit middleButtonReleased(event->position());
     }
     event->accept();
 }
@@ -85,8 +179,10 @@ void Viewport::mouseMoveEvent(QMouseEvent *event) {
     const QPointF delta = event->position() - lastMousePosition;
     lastMousePosition = event->position();
 
-    if (middleDown || (leftDown && handTool)) {
-        camera.update(delta);
+    if (isPanning()) {
+        advanceCamera();
+        samplePan(event);
+        camera.pan(delta);
         update();
     }
 }
@@ -99,12 +195,20 @@ void Viewport::wheelEvent(QWheelEvent *event) {
     }
 
     const QPointF anchor = event->position() - QRectF(rect()).center();
-    camera.update({}, steps, anchor);
-    update();
+    advanceCamera();
+    panSamples.clear();
+    camera.zoom(steps, anchor);
+
+    if (camera.isAnimating() && !animationTimer.isActive()) {
+        animationTimer.start();
+    }
     event->accept();
 }
 
 void Viewport::focusOutEvent(QFocusEvent *event) {
+    advanceCamera();
+    camera.stopPan();
+    panSamples.clear();
     leftDown = false;
     middleDown = false;
     QWidget::focusOutEvent(event);

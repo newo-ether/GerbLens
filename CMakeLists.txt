@@ -19,6 +19,7 @@ qt_add_executable(GerbLens
     viewport.cpp
     camera2d.h
     camera2d.cpp
+    spring.h
 )
 
 target_include_directories(GerbLens PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
