@@ -42,14 +42,13 @@ void Camera2D::stopPan() {
 }
 
 void Camera2D::zoom(double steps, QPointF anchor) {
+    zoomToLogScale(logScale.target + std::log(1.2) * steps, anchor);
+}
+
+void Camera2D::zoomToLogScale(double target, QPointF anchor) {
     stopPan();
     zoomAnchor = anchor;
-
-    logScale.target = std::clamp(
-        logScale.target + std::log(1.2) * steps,
-        std::log(minScale),
-        std::log(maxScale)
-    );
+    logScale.target = std::clamp(target, std::log(minScale), std::log(maxScale));
 }
 
 void Camera2D::update(double dt) {

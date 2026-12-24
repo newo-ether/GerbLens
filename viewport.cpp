@@ -1,45 +1,163 @@
 #include "viewport.h"
+#include "examplescene.h"
+#include "openglcanvas.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace {
+using Tool = ToolPalette::Tool;
+
+QCursor makeZoomCursor(double dpr) {
+    QPixmap image(QSize(28, 28) * dpr);
+    image.setDevicePixelRatio(dpr);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (bool inner : {false, true}) {
+        const QColor color = inner ? QColor(250, 252, 255) : QColor(14, 16, 22);
+        painter.setPen(QPen(color, inner ? 1.8 : 4.0, Qt::SolidLine, Qt::RoundCap));
+        painter.drawEllipse(QPointF(10.5, 10.5), 7.5, 7.5);
+        painter.drawLine(QPointF(16, 16), QPointF(24, 24));
+    }
+    painter.end();
+    return QCursor(image, 10, 10);
+}
+}
 
 Viewport::Viewport(QWidget *parent, Camera2D camera):
     QWidget(parent),
-    camera(camera) {
+    camera(camera),
+    shapes(GerbLens::createExampleScene()),
+    canvas(std::make_unique<OpenGLCanvas>(this->camera, shapes, this)),
+    overlay(this->camera, this),
+    toolPalette(this),
+    zoomCursor(makeZoomCursor(devicePixelRatioF())) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    setMinimumSize(toolPalette.width() + 32, toolPalette.height() + 32);
+    toolPalette.setCursor(Qt::ArrowCursor);
+    toolPalette.installEventFilter(this);
+    connect(&toolPalette, &ToolPalette::toolChanged, this, [this] {
+        if (middleDown) {
+            leftDown = false;
+            updateCursor();
+        }
+        else {
+            cancelGesture();
+        }
+        emit statusChanged();
+    });
+    updateCursor();
 
     clock.start();
     animationTimer.setTimerType(Qt::PreciseTimer);
     animationTimer.setInterval(8);
     connect(&animationTimer, &QTimer::timeout, this, &Viewport::advanceCamera);
+    animateCamera();
+}
 
-    if (this->camera.isAnimating()) {
-        animationTimer.start();
+Tool Viewport::tool() const {
+    return toolPalette.tool();
+}
+
+void Viewport::setTool(Tool tool) {
+    toolPalette.setTool(tool);
+    setFocus();
+}
+
+void Viewport::fitBoard() {
+    cancelGesture();
+    animationTimer.stop();
+    // Leave 40 px on each side plus 62 px for the floating toolbar.
+    const double scale = std::max(0.01, std::min((width() - 142) / 92.0, (height() - 72) / 54.0));
+    camera = Camera2D({-31.0 / scale, 0}, scale);
+    refreshView();
+}
+
+void Viewport::zoomBy(double steps) {
+    if (leftDown && !isPanning()) {
+        return;
     }
+    advanceCamera();
+    panSamples.clear();
+    camera.zoom(steps, {});
+    animateCamera();
+}
+
+void Viewport::toggleToolbar() {
+    toolPalette.setVisible(!toolPalette.isVisible());
+    emit statusChanged();
+}
+
+void Viewport::clearOverlay() {
+    cancelGesture();
+    overlay.clear();
+    emit statusChanged();
+}
+
+QPointF Viewport::worldAt(QPointF point) const {
+    return camera.worldToView(QRectF(rect()).center()).inverted().map(point);
+}
+
+std::optional<QPointF> Viewport::cursorWorldPosition() const {
+    if (!inside || (toolPalette.isVisible() && toolPalette.geometry().contains(lastMousePosition.toPoint()))) {
+        return std::nullopt;
+    }
+    return worldAt(lastMousePosition);
+}
+
+std::optional<double> Viewport::measurement() const {
+    return overlay.measurement();
+}
+
+void Viewport::updateCursor() {
+    if (isPanning()) {
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    switch (tool()) {
+    case Tool::Cursor: setCursor(Qt::ArrowCursor); break;
+    case Tool::Hand: setCursor(Qt::OpenHandCursor); break;
+    case Tool::Zoom: setCursor(zoomCursor); break;
+    case Tool::Measure: setCursor(Qt::CrossCursor); break;
+    }
+}
+
+void Viewport::refreshView() {
+    canvas->update();
+    overlay.update();
+    emit statusChanged();
 }
 
 void Viewport::advanceCamera() {
     const qint64 now = clock.nsecsElapsed();
     const double dt = (now - lastTick) * 1e-9;
     lastTick = now;
-
     if (!animationTimer.isActive()) {
         return;
     }
-
     camera.update(dt);
-    update();
-
+    refreshView();
     if (!camera.isAnimating()) {
         animationTimer.stop();
     }
 }
 
+void Viewport::animateCamera() {
+    if (camera.isAnimating() && !animationTimer.isActive()) {
+        lastTick = clock.nsecsElapsed();
+        animationTimer.start();
+    }
+}
+
 bool Viewport::isPanning() const {
-    return middleDown || (leftDown && handTool);
+    return middleDown || (leftDown && tool() == Tool::Hand);
 }
 
 void Viewport::samplePan(QMouseEvent *event) {
@@ -51,126 +169,192 @@ void Viewport::samplePan(QMouseEvent *event) {
 }
 
 void Viewport::finishPan() {
-    if (panSamples.size() < 2) {
-        panSamples.clear();
-        return;
-    }
-
-    const auto &first = panSamples.front();
-    const auto &last = panSamples.back();
-    const double dt = (last.time - first.time) * 0.001;
-
-    if (dt >= 0.008) {
-        camera.fling((last.position - first.position) / dt);
-        if (camera.isAnimating() && !animationTimer.isActive()) {
-            animationTimer.start();
+    if (panSamples.size() >= 2) {
+        const auto &first = panSamples.front();
+        const auto &last = panSamples.back();
+        const double dt = (last.time - first.time) * 0.001;
+        if (dt >= 0.008) {
+            camera.fling((last.position - first.position) / dt);
+            animateCamera();
         }
     }
     panSamples.clear();
 }
 
-void Viewport::paintEvent(QPaintEvent *) {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setWorldTransform(camera.worldToView(QRectF(rect()).center()));
+void Viewport::beginDrag(QPointF position) {
+    // Freeze any unfinished zoom before choosing the new world-space anchor.
+    if (camera.isAnimating()) {
+        camera = Camera2D(camera.center(), camera.scale());
+    }
+    animationTimer.stop();
+    if (tool() == Tool::Zoom) {
+        zoomAnchor = position;
+        startLogScale = std::log(camera.scale());
+        zoomAxis = ZoomAxis::Undecided;
+    }
+    else {
+        overlay.begin(worldAt(position), tool() == Tool::Measure);
+    }
+}
 
-    const QPointF a(-80.0, -30.0);
-    const QPointF b(80.0, 30.0);
-    const QColor copper = palette().windowText().color();
+void Viewport::dragTo(QPointF position) {
+    if (tool() != Tool::Zoom) {
+        overlay.dragTo(worldAt(position));
+        return;
+    }
+    const QPointF delta = position - zoomAnchor;
+    if (zoomAxis == ZoomAxis::Undecided) {
+        const double dx = std::abs(delta.x());
+        const double dy = std::abs(delta.y());
+        if (std::max(dx, dy) < 2.0) {
+            return;
+        }
+        zoomAxis = dx >= dy ? ZoomAxis::Horizontal : ZoomAxis::Vertical;
+    }
+    const double distance = zoomAxis == ZoomAxis::Horizontal ? delta.x() : -delta.y();
+    const double target = startLogScale + distance * std::numbers::ln2 / 160.0;
+    advanceCamera();
+    camera.zoomToLogScale(target, zoomAnchor - QRectF(rect()).center());
+    animateCamera();
+}
 
-    painter.setPen(QPen(copper, 8.0));
-    painter.drawLine(a, b);
+void Viewport::cancelGesture() {
+    leftDown = false;
+    middleDown = false;
+    panSamples.clear();
+    overlay.finish();
+    updateCursor();
+}
 
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(copper);
-    painter.drawEllipse(a, 16.0, 16.0);
-    painter.drawEllipse(b, 16.0, 16.0);
+bool Viewport::eventFilter(QObject *object, QEvent *event) {
+    if (object == &toolPalette && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
+        if (!leftDown && !middleDown) {
+            lastMousePosition = mapFromGlobal(QCursor::pos());
+            inside = event->type() == QEvent::Leave && QRectF(rect()).contains(lastMousePosition);
+            emit statusChanged();
+        }
+    }
+    return QWidget::eventFilter(object, event);
+}
+
+void Viewport::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    canvas->setGeometry(rect());
+    overlay.setGeometry(rect());
+    toolPalette.move(16, (height() - toolPalette.height()) / 2);
+    emit statusChanged();
 }
 
 void Viewport::keyPressEvent(QKeyEvent *event) {
     const auto key = static_cast<Qt::Key>(event->key());
-    const bool isToolKey = key == Qt::Key_V || key == Qt::Key_H ||
-                           key == Qt::Key_Z || key == Qt::Key_M;
-
-    if (!isToolKey || event->modifiers() != Qt::NoModifier) {
+    if (event->modifiers() != Qt::NoModifier) {
         QWidget::keyPressEvent(event);
         return;
     }
-
+    Tool next;
+    switch (key) {
+    case Qt::Key_V: next = Tool::Cursor; break;
+    case Qt::Key_H: next = Tool::Hand; break;
+    case Qt::Key_Z: next = Tool::Zoom; break;
+    case Qt::Key_M: next = Tool::Measure; break;
+    default:
+        QWidget::keyPressEvent(event);
+        return;
+    }
     event->accept();
     if (!event->isAutoRepeat()) {
-        const bool wasPanning = isPanning();
-        handTool = key == Qt::Key_H;
-        if (wasPanning != isPanning()) {
-            panSamples.clear();
-        }
+        setTool(next);
         emit shortcutPressed(key);
     }
 }
 
+void Viewport::enterEvent(QEnterEvent *event) {
+    if (!leftDown && !middleDown) {
+        lastMousePosition = event->position();
+    }
+    inside = true;
+    emit statusChanged();
+    QWidget::enterEvent(event);
+}
+
+void Viewport::leaveEvent(QEvent *event) {
+    inside = false;
+    emit statusChanged();
+    QWidget::leaveEvent(event);
+}
+
 void Viewport::mousePressEvent(QMouseEvent *event) {
-    if (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton) {
+    const bool left = event->button() == Qt::LeftButton;
+    if (!left && event->button() != Qt::MiddleButton) {
         QWidget::mousePressEvent(event);
         return;
     }
-
+    setFocus();
     advanceCamera();
     camera.stopPan();
     const bool wasPanning = isPanning();
-    const bool left = event->button() == Qt::LeftButton;
+    lastMousePosition = event->position();
+    inside = QRectF(rect()).contains(lastMousePosition);
     if (left) {
-        leftDown = true;
+        leftDown = !middleDown || tool() == Tool::Hand;
+        emit leftButtonPressed(lastMousePosition);
     }
     else {
+        if (leftDown && !wasPanning) {
+            cancelGesture();
+        }
         middleDown = true;
+        emit middleButtonPressed(lastMousePosition);
     }
-
     if (!wasPanning) {
-        lastMousePosition = event->position();
         panSamples.clear();
         if (isPanning()) {
             samplePan(event);
         }
+        else {
+            beginDrag(lastMousePosition);
+        }
     }
-
-    if (left) {
-        emit leftButtonPressed(event->position());
-    }
-    else {
-        emit middleButtonPressed(event->position());
-    }
+    updateCursor();
+    emit statusChanged();
     event->accept();
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent *event) {
-    if (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton) {
+    const bool left = event->button() == Qt::LeftButton;
+    if (!left && event->button() != Qt::MiddleButton) {
         QWidget::mouseReleaseEvent(event);
         return;
     }
-
     const bool wasPanning = isPanning();
-    const bool left = event->button() == Qt::LeftButton;
+    const bool finishDrag = left && leftDown && !wasPanning;
+    const QPointF delta = event->position() - lastMousePosition;
+    lastMousePosition = event->position();
+    inside = QRectF(rect()).contains(lastMousePosition);
     if (left) {
         leftDown = false;
     }
     else {
         middleDown = false;
     }
-
     if (wasPanning && !isPanning()) {
         advanceCamera();
-        camera.pan(event->position() - lastMousePosition);
-        lastMousePosition = event->position();
+        camera.pan(delta);
         samplePan(event);
         finishPan();
-        update();
+        refreshView();
     }
-
+    else if (finishDrag) {
+        dragTo(lastMousePosition);
+        overlay.finish();
+    }
+    updateCursor();
+    emit statusChanged();
     if (left) {
-        emit leftButtonReleased(event->position());
+        emit leftButtonReleased(lastMousePosition);
     }
     else {
-        emit middleButtonReleased(event->position());
+        emit middleButtonReleased(lastMousePosition);
     }
     event->accept();
 }
@@ -178,13 +362,18 @@ void Viewport::mouseReleaseEvent(QMouseEvent *event) {
 void Viewport::mouseMoveEvent(QMouseEvent *event) {
     const QPointF delta = event->position() - lastMousePosition;
     lastMousePosition = event->position();
-
+    inside = QRectF(rect()).contains(lastMousePosition);
     if (isPanning()) {
         advanceCamera();
         samplePan(event);
         camera.pan(delta);
-        update();
+        refreshView();
+        return;
     }
+    if (leftDown) {
+        dragTo(lastMousePosition);
+    }
+    emit statusChanged();
 }
 
 void Viewport::wheelEvent(QWheelEvent *event) {
@@ -193,23 +382,23 @@ void Viewport::wheelEvent(QWheelEvent *event) {
         event->ignore();
         return;
     }
-
-    const QPointF anchor = event->position() - QRectF(rect()).center();
+    event->accept();
+    if (leftDown && !isPanning()) {
+        return;
+    }
+    lastMousePosition = event->position();
+    inside = QRectF(rect()).contains(lastMousePosition);
     advanceCamera();
     panSamples.clear();
-    camera.zoom(steps, anchor);
-
-    if (camera.isAnimating() && !animationTimer.isActive()) {
-        animationTimer.start();
-    }
-    event->accept();
+    camera.zoom(steps, lastMousePosition - QRectF(rect()).center());
+    animateCamera();
+    emit statusChanged();
 }
 
 void Viewport::focusOutEvent(QFocusEvent *event) {
     advanceCamera();
     camera.stopPan();
-    panSamples.clear();
-    leftDown = false;
-    middleDown = false;
+    cancelGesture();
+    emit statusChanged();
     QWidget::focusOutEvent(event);
 }

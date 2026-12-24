@@ -16,7 +16,16 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
 
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
 private:
+    void createMenus();
+    void showControls();
+    void drawStatus();
+
     Ui::MainWindow *ui;
+    bool firstShow = true;
 };
 #endif // MAINWINDOW_H

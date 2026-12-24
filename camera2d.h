@@ -11,6 +11,10 @@ public:
     Camera2D() = default;
     explicit Camera2D(QPointF position, double scale = 1.0);
 
+    QPointF center() const {
+        return position;
+    }
+
     double scale() const;
     bool isAnimating() const;
 
@@ -18,6 +22,7 @@ public:
     void fling(QPointF pixelsPerSecond);
     void stopPan();
     void zoom(double steps, QPointF anchor);
+    void zoomToLogScale(double target, QPointF anchor);
     void update(double dt);
 
     QTransform worldToView(QPointF center) const;
