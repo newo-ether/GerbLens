@@ -2,7 +2,7 @@
 #define VIEWPORT_H
 
 #include "camera2d.h"
-#include "renderer.h"
+#include "scenegeometry.h"
 #include "tooloverlay.h"
 #include "toolpalette.h"
 
@@ -67,7 +67,7 @@ private:
     void cancelGesture();
 
     Camera2D camera;
-    GerbLens::ShapeList shapes;
+    GerbLens::SceneGeometry geometry;
     std::unique_ptr<QWidget> canvas;
     ToolOverlay overlay;
     ToolPalette toolPalette;

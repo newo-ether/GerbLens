@@ -1,16 +1,12 @@
 #ifndef ROUNDRECT_H
 #define ROUNDRECT_H
 
+#include "aabb.h"
+#include "capstyle.h"
 #include "shape.h"
 #include "vector2d.h"
 
 namespace GerbLens {
-
-enum class CapStyle {
-    Round,
-    Flat,
-    Square
-};
 
 class RoundRect : public Shape {
 public:
@@ -27,6 +23,7 @@ public:
                           double width,
                           CapStyle capStyle);
 
+    AABB bounds() const override;
     ShapePOD serialize() const override;
 
     Vector2Dd center;

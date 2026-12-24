@@ -33,8 +33,8 @@ QCursor makeZoomCursor(double dpr) {
 Viewport::Viewport(QWidget *parent, Camera2D camera):
     QWidget(parent),
     camera(camera),
-    shapes(GerbLens::createExampleScene()),
-    canvas(std::make_unique<OpenGLCanvas>(this->camera, shapes, this)),
+    geometry(GerbLens::SceneGeometry::fromShapes(GerbLens::createExampleScene())),
+    canvas(std::make_unique<OpenGLCanvas>(this->camera, geometry, this)),
     overlay(this->camera, this),
     toolPalette(this),
     zoomCursor(makeZoomCursor(devicePixelRatioF())) {

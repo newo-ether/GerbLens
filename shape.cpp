@@ -1,5 +1,6 @@
 #include "shape.h"
 #include "roundrect.h"
+#include "arc.h"
 
 namespace GerbLens {
 

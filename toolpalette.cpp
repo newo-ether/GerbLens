@@ -1,4 +1,5 @@
 #include "toolpalette.h"
+#include "roundedsurface.h"
 
 #include <QGraphicsDropShadowEffect>
 #include <QImage>
@@ -197,15 +198,13 @@ void ToolPalette::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    const QRectF body = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const QRectF body = rect();
     const double radius = body.width() / 2.0;
     QLinearGradient background(body.topLeft(), body.bottomRight());
     background.setColorAt(0.0, QColor(59, 59, 62));
     background.setColorAt(0.45, QColor(50, 50, 53));
     background.setColorAt(1.0, QColor(48, 48, 51));
-    painter.setPen(QColor(255, 255, 255, 25));
-    painter.setBrush(background);
-    painter.drawRoundedRect(body, radius, radius);
+    drawRoundedSurface(painter, body, radius, background, QColor(255, 255, 255, 25));
 
     const QRectF selection(padding, padding + selectionY.position, buttonSize, buttonSize);
     QLinearGradient blue(selection.topLeft(), selection.bottomLeft());

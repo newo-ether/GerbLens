@@ -4,11 +4,11 @@
 #include <QtLogging>
 
 OpenGLCanvas::OpenGLCanvas(const Camera2D &camera,
-                           const GerbLens::ShapeList &shapes,
+                           const GerbLens::SceneGeometry &geometry,
                            QWidget *parent):
     QOpenGLWidget(parent),
     camera(camera),
-    shapes(shapes) {
+    geometry(geometry) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
 }
 
@@ -27,7 +27,7 @@ void OpenGLCanvas::initializeGL() {
 
     connect(context(), &QOpenGLContext::aboutToBeDestroyed,
             this, &OpenGLCanvas::cleanup);
-    renderer->submit(shapes);
+    renderer->submit(geometry);
 }
 
 void OpenGLCanvas::cleanup() {

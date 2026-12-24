@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>GerbLens</title>
+  <defs>
+    <linearGradient id="blue" x1="0.24" y1="0" x2="0.66" y2="1">
+      <stop stop-color="#23ACFF"/>
+      <stop offset="0.52" stop-color="#137CFA"/>
+      <stop offset="1" stop-color="#234EE0"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.52" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#081779" stop-opacity="0.3"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#blue)" stroke="url(#edge)" stroke-width="2" d="M82 5H174C228 5 251 28 251 82V174C251 228 228 251 174 251H82C28 251 5 228 5 174V82C5 28 28 5 82 5Z"/>
+  <g fill="none" stroke="#FFFFFF">
+    <circle cx="163" cy="60.52" r="14" fill="#FFFFFF" stroke="none"/>
+    <path stroke-width="28" stroke-linecap="butt" stroke-linejoin="round" d="M163 60.52A73 73 0 1 0 191 118H141"/>
+    <path stroke-width="28" stroke-linecap="round" d="M169.62 169.62L205 205"/>
+    <circle cx="118" cy="118" r="23" stroke-width="18"/>
+  </g>
+</svg>

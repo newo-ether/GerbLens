@@ -22,8 +22,8 @@ void OpenGLRenderer::release() {
     dispatcher.release();
 }
 
-void OpenGLRenderer::submit(const ShapeList &shapes) {
-    dispatcher.submit(shapes);
+void OpenGLRenderer::submit(const SceneGeometry &geometry) {
+    dispatcher.submit(geometry);
 }
 
 bool OpenGLRenderer::setRenderTarget(int width,

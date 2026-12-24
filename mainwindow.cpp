@@ -1,10 +1,15 @@
 #include "mainwindow.h"
 #include "./ui_mainwindow.h"
 #include "workbenchmenu.h"
+#include "windowcontrols.h"
+#include <QWKWidgets/widgetwindowagent.h>
 
 #include <QApplication>
 #include <QMenu>
-#include <QMessageBox>
+#include <QDialog>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QPainter>
 #include <QScreen>
 #include <algorithm>
@@ -35,12 +40,19 @@ QString coordinate(double value) {
 MainWindow::MainWindow(QWidget *parent):
     QMainWindow(parent),
     ui(new Ui::MainWindow) {
+    auto *agent = new QWK::WidgetWindowAgent(this);
+    const bool customFrame = agent->setup(this);
     ui->setupUi(this);
     QPalette colors = palette();
     colors.setColor(QPalette::Window, QColor(24, 26, 30));
     setPalette(colors);
     setAutoFillBackground(true);
     createMenus();
+    setupMenuBar(ui->menubar);
+    if (customFrame) {
+        agent->setWindowAttribute(QStringLiteral("dark-mode"), true);
+        setupWindowControls(ui->menubar, agent);
+    }
 
     ui->statusbar->setSizeGripEnabled(false);
     ui->statusbar->setFixedHeight(35);
@@ -70,7 +82,6 @@ void MainWindow::showEvent(QShowEvent *event) {
 void MainWindow::createMenus() {
     auto *bar = ui->menubar;
     auto *view = ui->centralwidget;
-    setupMenuBar(bar);
     auto *file = addWorkbenchMenu(bar, tr("&File"));
     file->addAction(tr("Reset example"), view, [view] {
         view->clearOverlay();
@@ -104,13 +115,24 @@ void MainWindow::createMenus() {
 }
 
 void MainWindow::showControls() {
-    QMessageBox dialog(this);
-    dialog.setOption(QMessageBox::Option::DontUseNativeDialog);
-    dialog.setPalette(QApplication::palette());
-    dialog.setFont(font());
+    WorkbenchDialog dialog(this);
     dialog.setWindowTitle(tr("GerbLens controls"));
-    dialog.setTextFormat(Qt::PlainText);
-    dialog.setText(tr("V    Drag a marquee\n"
+    QPalette colors = palette();
+    colors.setColor(QPalette::WindowText, QColor(244, 245, 248));
+    dialog.setPalette(colors);
+    auto *title = createDialogTitleBar(&dialog);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(title);
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(22, 20, 22, 18);
+    body->setSpacing(18);
+    layout->addLayout(body);
+    auto *help = new QLabel(&dialog);
+    help->setTextFormat(Qt::PlainText);
+    help->setText(tr("V    Drag a marquee\n"
                       "H    Pan, or hold the middle mouse button\n"
                       "Z    Zoom in by dragging right or up\n"
                       "     Zoom out by dragging left or down\n"
@@ -118,6 +140,15 @@ void MainWindow::showControls() {
                       "F    Fit board\n"
                       "T    Toggle toolbar\n"
                       "Esc  Clear overlay"));
+    body->addWidget(help);
+    auto *ok = new QPushButton(tr("OK"), &dialog);
+    ok->setDefault(true);
+    ok->setStyleSheet("QPushButton { background: #197FF5; color: white; border: none;"
+                      " border-radius: 14px; min-width: 80px; min-height: 28px; }"
+                      "QPushButton:hover { background: #2993FF; }"
+                      "QPushButton:pressed { background: #1268CA; }");
+    connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+    body->addWidget(ok, 0, Qt::AlignRight);
     dialog.exec();
 }
 

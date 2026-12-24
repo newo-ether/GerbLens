@@ -1,22 +1,17 @@
 #ifndef RENDERER_H
 #define RENDERER_H
 
-#include "shape.h"
-
-#include <memory>
-#include <vector>
-
 class Camera2D;
 
 namespace GerbLens {
 
-using ShapeList = std::vector<std::unique_ptr<Shape>>;
+struct SceneGeometry;
 
 class Renderer {
 public:
     virtual ~Renderer() = default;
 
-    virtual void submit(const ShapeList &shapes) = 0;
+    virtual void submit(const SceneGeometry &geometry) = 0;
 
     virtual bool setRenderTarget(int width,
                                  int height,

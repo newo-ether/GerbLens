@@ -12,7 +12,7 @@ class Camera2D;
 class OpenGLCanvas : public QOpenGLWidget {
 public:
     explicit OpenGLCanvas(const Camera2D &camera,
-                          const GerbLens::ShapeList &shapes,
+                          const GerbLens::SceneGeometry &geometry,
                           QWidget *parent = nullptr);
 
     ~OpenGLCanvas() override;
@@ -25,7 +25,7 @@ private:
     void cleanup();
 
     const Camera2D &camera;
-    const GerbLens::ShapeList &shapes;
+    const GerbLens::SceneGeometry &geometry;
     std::optional<GerbLens::OpenGLRenderer> renderer;
 };
 

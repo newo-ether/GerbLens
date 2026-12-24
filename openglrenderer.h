@@ -13,7 +13,7 @@ public:
     bool initialize();
     void release();
 
-    void submit(const ShapeList &shapes) override;
+    void submit(const SceneGeometry &geometry) override;
 
     bool setRenderTarget(int width,
                          int height,

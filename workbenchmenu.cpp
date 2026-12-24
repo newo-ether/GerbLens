@@ -1,18 +1,20 @@
 #include "workbenchmenu.h"
 #include "spring.h"
+#include "roundedsurface.h"
 
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
+#include <QScreen>
 #include <QTimer>
-#include <QVariantAnimation>
+#include <QEasingCurve>
 #include <algorithm>
 #include <cmath>
 
 namespace {
-constexpr int fadeDuration = 145;
+
 const QColor ink(244, 245, 248);
 const QColor muted(181, 185, 194);
 
@@ -91,42 +93,10 @@ private:
     QTimer timer;
 };
 
-// Qt closes the popup immediately. Only the last painted frame fades away.
-class MenuFadeOut : public QWidget {
-public:
-    MenuFadeOut(QWidget *parent, QPoint position, const QPixmap &frame, double opacity):
-        QWidget(parent),
-        frame(frame) {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setGeometry(QRect(position, frame.deviceIndependentSize().toSize()));
-        fade.setDuration(fadeDuration);
-        fade.setStartValue(opacity);
-        fade.setEndValue(0.0);
-        fade.setEasingCurve(QEasingCurve::InOutSine);
-        connect(&fade, &QVariantAnimation::valueChanged, this, [this] { update(); });
-        connect(&fade, &QVariantAnimation::finished, this, &QWidget::deleteLater);
-        show();
-        raise();
-        fade.start();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter painter(this);
-        painter.setOpacity(fade.currentValue().toDouble());
-        painter.drawPixmap(0, 0, frame);
-    }
-
-private:
-    QPixmap frame;
-    QVariantAnimation fade;
-};
-
 class WorkbenchMenu : public QMenu {
 public:
     WorkbenchMenu(const QString &title, QMenuBar *bar):
         QMenu(title, bar),
-        root(bar->window()),
         hover(this) {
         setWindowFlag(Qt::FramelessWindowHint);
         setWindowFlag(Qt::NoDropShadowWindowHint);
@@ -136,57 +106,46 @@ public:
         setStyleSheet("QMenu { background: transparent; border: 0; padding: 7px; }"
                       "QMenu::item { padding: 7px 18px 7px 14px; min-width: 166px; }"
                       "QMenu::separator { height: 9px; }");
-        fade.setDuration(fadeDuration);
-        fade.setStartValue(0.0);
-        fade.setEndValue(1.0);
-        fade.setEasingCurve(QEasingCurve::InOutSine);
-        connect(&fade, &QVariantAnimation::valueChanged, this, [this] { update(); });
-        connect(this, &QMenu::aboutToShow, this, [this] {
-            if (oldFrame) {
-                oldFrame->hide();
-                oldFrame->deleteLater();
-                oldFrame = nullptr;
-            }
-            lastFrame = {};
-            hover.reset();
-            fade.start();
-        });
-        connect(this, &QMenu::aboutToHide, this, [this] {
-            fade.stop();
-            hover.reset();
-            const double opacity = fade.currentValue().toDouble();
-            if (!oldFrame && root->isVisible() && opacity > 0.02 && !lastFrame.isNull()) {
-                oldFrame = new MenuFadeOut(root, lastPosition, lastFrame, opacity);
-            }
-        });
+        connect(this, &QMenu::aboutToShow, this, [this] { hover.reset(); });
+    }
+
+    QImage contentImage() const {
+        QImage image(size() * devicePixelRatioF(), QImage::Format_ARGB32_Premultiplied);
+        image.setDevicePixelRatio(devicePixelRatioF());
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        drawItems(painter);
+        return image;
+    }
+
+    void drawSurface(QPainter &painter, const QSizeF &extent, const QImage &content = {}) const {
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto outline = drawRoundedSurface(painter, QRectF(QPointF(), extent), 14,
+                                                QColor(49, 50, 55, 253), QColor(255, 255, 255, 36));
+        painter.setClipPath(outline);
+        if (content.isNull()) {
+            drawItems(painter);
+        }
+        else {
+            painter.drawImage(QPointF(), content);
+        }
     }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         hover.select(activeAction());
-        lastFrame = QPixmap(size() * devicePixelRatioF());
-        lastFrame.setDevicePixelRatio(devicePixelRatioF());
-        lastFrame.fill(Qt::transparent);
-        lastPosition = root->mapFromGlobal(mapToGlobal(QPoint()));
-        QPainter surface(&lastFrame);
-        surface.setRenderHint(QPainter::Antialiasing);
-        surface.setPen(QColor(255, 255, 255, 36));
-        surface.setBrush(QColor(49, 50, 55, 253));
-        surface.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
-        for (auto *action : actions()) {
-            drawItem(surface, action);
-        }
-        surface.end();
-
         QPainter painter(this);
-        painter.setCompositionMode(QPainter::CompositionMode_Source);
-        painter.fillRect(rect(), Qt::transparent);
-        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        painter.setOpacity(fade.currentValue().toDouble());
-        painter.drawPixmap(0, 0, lastFrame);
+        drawSurface(painter, size());
     }
 
 private:
+    void drawItems(QPainter &painter) const {
+        for (auto *action : actions()) {
+            drawItem(painter, action);
+        }
+    }
+
     void drawItem(QPainter &painter, QAction *action) const {
         const QRectF item = actionGeometry(action);
         if (action->isSeparator()) {
@@ -210,12 +169,234 @@ private:
         painter.drawText(text, Qt::AlignRight | Qt::AlignVCenter, shortcutLabel(action));
     }
 
-    QWidget *root;
     MenuHover hover;
-    QVariantAnimation fade;
-    QPointer<MenuFadeOut> oldFrame;
-    QPixmap lastFrame;
-    QPoint lastPosition;
+};
+
+// QMenu keeps the mouse grab and keyboard focus. Only this shared surface moves.
+class MenuMotion : public QWidget {
+public:
+    explicit MenuMotion(QMenuBar *bar):
+        QWidget(bar, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                     Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus),
+        bar(bar) {
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_TranslucentBackground);
+        opening.addCubicBezierSegment({0.05, 0.7}, {0.1, 1.0}, {1.0, 1.0});
+        timer.setTimerType(Qt::PreciseTimer);
+        timer.setInterval(8);
+        connect(&timer, &QTimer::timeout, this, [this] { advance(); });
+        bar->window()->installEventFilter(this);
+        for (auto *action : bar->actions()) {
+            if (auto *menu = dynamic_cast<WorkbenchMenu *>(action->menu())) {
+                menu->installEventFilter(this);
+            }
+        }
+    }
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (object == bar->window()) {
+            if (event->type() == QEvent::Hide || event->type() == QEvent::Move ||
+                event->type() == QEvent::WindowStateChange) {
+                finish();
+            }
+            return false;
+        }
+        auto *menu = static_cast<WorkbenchMenu *>(object);
+        if (event->type() == QEvent::Show) {
+            open(menu);
+        }
+        else if (event->type() == QEvent::Hide && menu == current) {
+            dismiss();
+        }
+        return false;
+    }
+
+    void paintEvent(QPaintEvent *) override {
+        if (!current) {
+            return;
+        }
+        QPainter painter(this);
+        const QPointF offset(frame.anchor * (1.0 - frame.scale), 0);
+        painter.translate(snapped(frame.bounds.topLeft() + offset) - snapped(pos()));
+        painter.scale(frame.scale, frame.scale);
+        current->drawSurface(painter, frame.bounds.size(), blended);
+    }
+
+private:
+    enum class Phase { Closed, Opening, Switching, Open, Closing };
+    struct Frame {
+        QRectF bounds;
+        double opacity = 1.0;
+        double scale = 1.0;
+        double anchor = 0.0;
+    };
+
+    void beginCrossfade(WorkbenchMenu *menu) {
+        // A second switch starts from the visible mix, even during a reversal.
+        outgoing = blended.isNull() ? current->contentImage() : blended;
+        incoming = menu->contentImage();
+        const double dpr = incoming.devicePixelRatio();
+        const auto extent = frame.bounds.size().expandedTo(menu->size());
+        blended = QImage((extent * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+        blended.setDevicePixelRatio(dpr);
+        blendContents(0.0);
+    }
+
+    void blendContents(double amount) {
+        blended.fill(Qt::transparent);
+        QPainter painter(&blended);
+        // Add weighted premultiplied pixels so overlapping glyphs retain their brightness.
+        painter.setCompositionMode(QPainter::CompositionMode_Plus);
+        painter.setOpacity(1.0 - amount);
+        painter.drawImage(QPointF(), outgoing);
+        painter.setOpacity(amount);
+        painter.drawImage(QPointF(), incoming);
+    }
+
+    void clearCrossfade() {
+        outgoing = {};
+        incoming = {};
+        blended = {};
+    }
+
+    // Snap both windows relative to the same screen, before taking their difference.
+    QPointF snapped(QPointF point) const {
+        const auto origin = bar->screen()->geometry().topLeft();
+        const double dpr = bar->devicePixelRatioF();
+        return origin + QPointF(((point - origin) * dpr).toPoint()) / dpr;
+    }
+
+    QRect popupArea(const QRect &popup) const {
+        const QRect screen = bar->screen()->availableGeometry();
+        QRect area = popup;
+        for (auto *action : bar->actions()) {
+            auto *menu = action->menu();
+            if (!menu || !action->isVisible()) {
+                continue;
+            }
+            const QRect item = bar->actionGeometry(action);
+            const QSize size = menu->sizeHint();
+            const QPoint below = bar->mapToGlobal(item.bottomLeft() + QPoint(0, 1));
+            QRect bounds(below, size);
+            if (bounds.right() > screen.right()) {
+                bounds.moveRight(screen.right());
+            }
+            if (bounds.bottom() > screen.bottom()) {
+                bounds.moveBottom(below.y() - item.height() - 1);
+            }
+            area |= bounds;
+        }
+        return area.adjusted(-2, -2, 2, 2);
+    }
+
+    void open(WorkbenchMenu *menu) {
+        const bool fresh = phase == Phase::Closed || !current;
+        if (!fresh && (current != menu || !blended.isNull())) {
+            beginCrossfade(menu);
+        }
+        current = menu;
+        // At Show, the native handle can still map to the previous popup position.
+        const QPoint origin = menu->geometry().topLeft();
+        const QPoint center = bar->mapToGlobal(bar->actionGeometry(menu->menuAction()).center());
+        const QRect popup(origin, menu->size());
+        // Keep one native surface in place across a sweep, including reversals.
+        if (fresh) {
+            setGeometry(popupArea(popup));
+        }
+        else if (!geometry().contains(popup)) {
+            setGeometry(geometry().united(popup));
+        }
+        target = {QRectF(snapped(origin), menu->size()), 1.0, 1.0,
+                  double(std::clamp(center.x() - origin.x(), 0, menu->width()))};
+        if (fresh) {
+            frame = target;
+            frame.bounds.setHeight(std::min(18, menu->height()));
+            frame.scale = 0.94;
+            frame.opacity = 0;
+        }
+        // A fully transparent layered window is click-through on Windows.
+        menu->setWindowOpacity(1.0 / 255.0);
+        start(fresh ? Phase::Opening : Phase::Switching, fresh ? 260 : 135);
+    }
+
+    void dismiss() {
+        if (!bar->isVisible() || frame.opacity <= 0.0) {
+            finish();
+            return;
+        }
+        target = frame;
+        target.opacity = 0;
+        target.scale = std::min(0.97, frame.scale);
+        start(Phase::Closing, std::max(35, qRound(140 * frame.opacity)));
+    }
+
+    void start(Phase next, int milliseconds) {
+        // A hide/show pair in one event turn reuses the last displayed frame.
+        phase = next;
+        from = frame;
+        duration = milliseconds;
+        setWindowOpacity(frame.opacity);
+        if (!isVisible()) {
+            show();
+            raise();
+        }
+        update();
+        clock.start();
+        timer.start();
+    }
+
+    void advance() {
+        const double t = std::min(1.0, clock.nsecsElapsed() * 1e-6 / duration);
+        if (!current || t >= 1.0) {
+            if (current && current->isVisible() && phase != Phase::Closing) {
+                timer.stop();
+                frame = target;
+                clearCrossfade();
+                phase = Phase::Open;
+                current->setWindowOpacity(1.0);
+                hide();
+            }
+            else {
+                finish();
+            }
+            return;
+        }
+        if (phase == Phase::Switching && !blended.isNull()) {
+            blendContents(t * t * (3.0 - 2.0 * t));
+        }
+        const double p = phase == Phase::Opening ? opening.valueForProgress(t) : 1 - std::pow(1 - t, 3);
+        auto mix = [p](auto a, auto b) { return a + (b - a) * p; };
+        frame.bounds = QRectF(mix(from.bounds.topLeft(), target.bounds.topLeft()),
+                              mix(from.bounds.size(), target.bounds.size()));
+        frame.anchor = mix(from.anchor, target.anchor);
+        frame.scale = mix(from.scale, target.scale);
+        frame.opacity = phase == Phase::Opening ? std::min(1.0, p / 0.35) : mix(from.opacity, target.opacity);
+        setWindowOpacity(frame.opacity);
+        update();
+    }
+
+    void finish() {
+        timer.stop();
+        if (current && current->isVisible()) {
+            current->setWindowOpacity(1.0);
+        }
+        hide();
+        current = nullptr;
+        clearCrossfade();
+        phase = Phase::Closed;
+    }
+
+    QMenuBar *bar;
+    QPointer<WorkbenchMenu> current;
+    Phase phase = Phase::Closed;
+    Frame from, target, frame;
+    QImage outgoing, incoming, blended;
+    QElapsedTimer clock;
+    QTimer timer;
+    QEasingCurve opening{QEasingCurve::BezierSpline};
+    int duration = 0;
 };
 
 class MenuBarStyle : public QObject {
@@ -284,6 +465,7 @@ void setupMenuBar(QMenuBar *bar) {
     bar->setStyleSheet("QMenuBar { padding: 5px 9px; spacing: 2px; background: transparent; }"
                        "QMenuBar::item { padding: 5px 15px; background: transparent; }");
     new MenuBarStyle(bar);
+    new MenuMotion(bar);
 }
 
 QMenu *addWorkbenchMenu(QMenuBar *bar, const QString &title) {

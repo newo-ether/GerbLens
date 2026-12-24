@@ -7,6 +7,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets)
+find_package(QWindowKit CONFIG REQUIRED COMPONENTS Widgets)
+get_target_property(qwk_type QWindowKit::Widgets TYPE)
+if(qwk_type STREQUAL "STATIC_LIBRARY")
+    find_package(Qt6 REQUIRED COMPONENTS CorePrivate GuiPrivate WidgetsPrivate)
+endif()
 
 qt_standard_project_setup()
 
@@ -17,6 +22,9 @@ qt_add_executable(GerbLens
     mainwindow.ui
     workbenchmenu.h
     workbenchmenu.cpp
+    roundedsurface.h
+    windowcontrols.cpp
+    windowcontrols.h
     examplescene.h
     examplescene.cpp
     tooloverlay.h
@@ -31,11 +39,20 @@ qt_add_executable(GerbLens
     camera2d.cpp
     spring.h
     vector2d.h
+    aabb.h
+    bvh.h
+    bvh.cpp
     primitives.h
     shape.h
     shape.cpp
+    capstyle.h
     roundrect.h
     roundrect.cpp
+    arc.h
+    arc.cpp
+    geometrybatch.h
+    scenegeometry.h
+    scenegeometry.cpp
     renderer.h
     renderparams.h
     openglrenderer.h
@@ -48,6 +65,7 @@ qt_add_executable(GerbLens
 qt_add_resources(GerbLens "tool_icons"
     PREFIX "/"
     FILES
+        icons/gerblens.ico
         icons/cursor.svg
         icons/hand.svg
         icons/zoom.svg
@@ -61,6 +79,9 @@ qt_add_resources(GerbLens "shaders"
         shaders/roundrect-aa.glsl
         shaders/roundrect.vert
         shaders/roundrect.frag
+        shaders/arc-aa.glsl
+        shaders/arc.vert
+        shaders/arc.frag
 )
 
 target_include_directories(GerbLens PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -68,7 +89,16 @@ target_include_directories(GerbLens PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(GerbLens PRIVATE
     Qt6::Widgets
     Qt6::OpenGLWidgets
+    QWindowKit::Widgets
 )
+
+if(WIN32)
+    target_sources(GerbLens PRIVATE gerblens.rc)
+    set_source_files_properties(gerblens.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/icons/gerblens.ico"
+    )
+    target_link_libraries(GerbLens PRIVATE dwmapi)
+endif()
 
 set_target_properties(GerbLens PROPERTIES
     WIN32_EXECUTABLE TRUE

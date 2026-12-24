@@ -3,11 +3,13 @@
 
 #include "openglbatch.h"
 #include "primitives.h"
-#include "renderer.h"
+#include "renderparams.h"
 
 #include <QOpenGLFunctions_4_5_Core>
 
 namespace GerbLens {
+
+struct SceneGeometry;
 
 class OpenGLDispatcher {
 public:
@@ -17,7 +19,7 @@ public:
     bool initialize();
     void release();
 
-    void submit(const ShapeList &shapes);
+    void submit(const SceneGeometry &geometry);
 
     void draw(const RenderParams &params);
 
@@ -25,6 +27,7 @@ private:
     QOpenGLFunctions_4_5_Core &gl;
 
     OpenGLBatch<RoundRectPOD> roundRects{gl};
+    OpenGLBatch<ArcGPU> arcs{gl};
 
     GLuint vao = 0;
 };

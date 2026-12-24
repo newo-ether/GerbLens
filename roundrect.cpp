@@ -1,5 +1,8 @@
 #include "roundrect.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace GerbLens {
 
 RoundRect::RoundRect(const RoundRectPOD &pod):
@@ -49,6 +52,26 @@ RoundRect RoundRect::Line(Vector2Dd a,
         radius,
         axisX
     );
+}
+
+AABB RoundRect::bounds() const {
+    double r = std::clamp(
+        radius,
+        0.0,
+        std::min(halfExtent.x, halfExtent.y)
+    );
+
+    Vector2Dd inner = halfExtent - Vector2Dd(r);
+
+    double x = std::abs(axisX.x);
+    double y = std::abs(axisX.y);
+
+    Vector2Dd extent{
+        x * inner.x + y * inner.y + r,
+        y * inner.x + x * inner.y + r
+    };
+
+    return {center - extent, center + extent};
 }
 
 ShapePOD RoundRect::serialize() const {

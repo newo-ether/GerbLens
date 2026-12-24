@@ -1,7 +1,9 @@
 #include "examplescene.h"
+#include "arc.h"
 #include "roundrect.h"
 
 #include <cmath>
+#include <numbers>
 
 namespace GerbLens {
 
@@ -25,9 +27,22 @@ ShapeList createExampleScene() {
         }
     };
 
+    constexpr double pi = std::numbers::pi;
+
     for (double s : {-1.0, 1.0}) {
         for (double t : {-1.0, 1.0}) {
-            circle(pads, {s * 42, t * 23}, 2.52);
+            const V center{s * 42, t * 23};
+
+            circle(pads, center, 2.52);
+
+            silk.push_back(std::make_unique<Arc>(
+                center,
+                3.1,
+                std::atan2(t, s) + pi / 4.0,
+                1.5 * pi,
+                0.22,
+                CapStyle::Round
+            ));
         }
     }
     pad({}, {4.35, 4.35}, 0.35);
