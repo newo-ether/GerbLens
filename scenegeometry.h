@@ -5,6 +5,7 @@
 #include "shape.h"
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace GerbLens {
@@ -16,6 +17,7 @@ struct SceneCandidates {
 
 struct SceneGeometry {
     static SceneGeometry fromShapes(const ShapeList &shapes);
+    std::optional<AABB> bounds() const;
 
     // Replace both lists with batch-local indices in BVH traversal order.
     void query(const AABB &area, SceneCandidates &out) const;

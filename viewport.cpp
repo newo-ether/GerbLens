@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace {
 using Tool = ToolPalette::Tool;
@@ -62,6 +63,8 @@ Viewport::Viewport(QWidget *parent, Camera2D camera):
     animateCamera();
 }
 
+Viewport::~Viewport() = default;
+
 Tool Viewport::tool() const {
     return toolPalette.tool();
 }
@@ -71,12 +74,33 @@ void Viewport::setTool(Tool tool) {
     setFocus();
 }
 
+void Viewport::setScene(GerbLens::SceneGeometry scene) {
+    geometry = std::move(scene);
+    canvas->requestGeometryUpload();
+    overlay.clear();
+    fitBoard();
+    setFocus();
+}
+
 void Viewport::fitBoard() {
     cancelGesture();
     animationTimer.stop();
-    // Leave 40 px on each side plus 62 px for the floating toolbar.
-    const double scale = std::max(0.01, std::min((width() - 142) / 92.0, (height() - 72) / 54.0));
-    camera = Camera2D({-31.0 / scale, 0}, scale);
+    const auto box = geometry.bounds();
+    if (!box) {
+        camera = Camera2D();
+        refreshView();
+        return;
+    }
+
+    const auto center = (box->min + box->max) * 0.5;
+    const auto size = box->max - box->min;
+    const double left = toolPalette.isHidden() ? 0.0 : toolPalette.x() + toolPalette.width();
+    const double availableWidth = std::max(1.0, width() - left - 80.0);
+    const double availableHeight = std::max(1.0, height() - 72.0);
+    const double scale = std::min(availableWidth / std::max(size.x, 1e-9),
+                                  availableHeight / std::max(size.y, 1e-9));
+    camera = Camera2D({center.x, center.y}, scale);
+    camera.pan({left * 0.5, 0.0});
     refreshView();
 }
 

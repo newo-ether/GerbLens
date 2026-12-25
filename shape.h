@@ -2,6 +2,7 @@
 #define SHAPE_H
 
 #include "aabb.h"
+#include "polarity.h"
 #include "primitives.h"
 
 #include <cstdint>
@@ -10,11 +11,6 @@
 #include <vector>
 
 namespace GerbLens {
-
-enum class Polarity : std::uint32_t {
-    Clear = 0,
-    Dark = 1
-};
 
 using ShapePOD = std::variant<RoundRectPOD, ArcPOD>;
 

@@ -1,10 +1,19 @@
 #include "mainwindow.h"
 #include "./ui_mainwindow.h"
+#include "examplescene.h"
+#include "geometrybuilder.h"
+#include "gerberparser.h"
+#include "scenegeometry.h"
 #include "workbenchmenu.h"
 #include "windowcontrols.h"
 #include <QWKWidgets/widgetwindowagent.h>
 
 #include <QApplication>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QKeySequence>
+#include <QMessageBox>
 #include <QMenu>
 #include <QDialog>
 #include <QLabel>
@@ -14,6 +23,8 @@
 #include <QScreen>
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <string_view>
 
 namespace {
 using Tool = ToolPalette::Tool;
@@ -83,9 +94,10 @@ void MainWindow::createMenus() {
     auto *bar = ui->menubar;
     auto *view = ui->centralwidget;
     auto *file = addWorkbenchMenu(bar, tr("&File"));
-    file->addAction(tr("Reset example"), view, [view] {
-        view->clearOverlay();
-        view->fitBoard();
+    file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openGerber);
+    file->addAction(tr("Reset example"), this, [this, view] {
+        view->setScene(GerbLens::SceneGeometry::fromShapes(GerbLens::createExampleScene()));
+        setWindowTitle(QStringLiteral("GerbLens"));
     });
     file->addSeparator();
     file->addAction(tr("Close window\tAlt+F4"), this, &QWidget::close);
@@ -114,6 +126,56 @@ void MainWindow::createMenus() {
     help->addAction(tr("Controls"), Qt::Key_F1, this, &MainWindow::showControls);
 }
 
+void MainWindow::openGerber() {
+    const auto path = QFileDialog::getOpenFileName(
+        this, tr("Open Gerber"), {},
+        tr("Gerber files (*.gbr *.ger *.gerb *.grb *.pho *.gtl *.gbl *.gto *.gbo "
+           "*.gts *.gbs *.gtp *.gbp *.gko *.gm1);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+
+    const auto name = QFileInfo(path).fileName();
+    const auto reportError = [this, &name](const QString &reason) {
+        QMessageBox message(QMessageBox::Warning, tr("Open Gerber"), {}, QMessageBox::Ok, this);
+        message.setTextFormat(Qt::PlainText);
+        message.setText(tr("Could not open %1.\n\n%2").arg(name, reason));
+        message.exec();
+    };
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        reportError(file.errorString());
+        return;
+    }
+
+    try {
+        const auto bytes = file.readAll();
+        if (file.error() != QFileDevice::NoError) {
+            reportError(file.errorString());
+            return;
+        }
+        const std::string_view source(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+        const auto document = GerbLens::parseGerber(source);
+        for (const auto &op : document.operations()) {
+            if (op.polarity == GerbLens::Polarity::Clear) {
+                reportError(tr("Clear polarity is not supported yet."));
+                return;
+            }
+        }
+        const auto shapes = GerbLens::buildGeometry(document);
+        if (shapes.empty()) {
+            reportError(tr("The file contains no drawable geometry."));
+            return;
+        }
+        ui->centralwidget->setScene(GerbLens::SceneGeometry::fromShapes(shapes));
+        setWindowTitle(name + QStringLiteral(" | GerbLens"));
+    }
+    catch (const std::exception &error) {
+        reportError(QString::fromUtf8(error.what()));
+    }
+}
+
 void MainWindow::showControls() {
     WorkbenchDialog dialog(this);
     dialog.setWindowTitle(tr("GerbLens controls"));
@@ -132,7 +194,8 @@ void MainWindow::showControls() {
     layout->addLayout(body);
     auto *help = new QLabel(&dialog);
     help->setTextFormat(Qt::PlainText);
-    help->setText(tr("V    Drag a marquee\n"
+    help->setText(tr("Ctrl+O  Open Gerber\n\n"
+                      "V    Drag a marquee\n"
                       "H    Pan, or hold the middle mouse button\n"
                       "Z    Zoom in by dragging right or up\n"
                       "     Zoom out by dragging left or down\n"

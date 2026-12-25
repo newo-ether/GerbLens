@@ -22,6 +22,7 @@ protected:
 
 private:
     void createMenus();
+    void openGerber();
     void showControls();
     void drawStatus();
 

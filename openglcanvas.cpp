@@ -16,6 +16,11 @@ OpenGLCanvas::~OpenGLCanvas() {
     cleanup();
 }
 
+void OpenGLCanvas::requestGeometryUpload() {
+    geometryDirty = true;
+    update();
+}
+
 void OpenGLCanvas::initializeGL() {
     renderer.emplace();
 
@@ -27,7 +32,7 @@ void OpenGLCanvas::initializeGL() {
 
     connect(context(), &QOpenGLContext::aboutToBeDestroyed,
             this, &OpenGLCanvas::cleanup);
-    renderer->submit(geometry);
+    geometryDirty = true;
 }
 
 void OpenGLCanvas::cleanup() {
@@ -68,6 +73,11 @@ void OpenGLCanvas::paintGL() {
                                    targetSize.height(),
                                    dpr)) {
         return;
+    }
+
+    if (geometryDirty) {
+        renderer->submit(geometry);
+        geometryDirty = false;
     }
 
     renderer->render(camera);

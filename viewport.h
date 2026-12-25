@@ -13,13 +13,17 @@
 #include <memory>
 #include <optional>
 
+class OpenGLCanvas;
+
 class Viewport : public QWidget {
     Q_OBJECT
 public:
     explicit Viewport(QWidget *parent = nullptr, Camera2D camera = {});
+    ~Viewport() override;
 
     ToolPalette::Tool tool() const;
     void setTool(ToolPalette::Tool tool);
+    void setScene(GerbLens::SceneGeometry scene);
     void fitBoard();
     void zoomBy(double steps);
     void toggleToolbar();
@@ -68,7 +72,7 @@ private:
 
     Camera2D camera;
     GerbLens::SceneGeometry geometry;
-    std::unique_ptr<QWidget> canvas;
+    std::unique_ptr<OpenGLCanvas> canvas;
     ToolOverlay overlay;
     ToolPalette toolPalette;
     QCursor zoomCursor;

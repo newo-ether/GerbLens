@@ -43,6 +43,17 @@ qt_add_executable(GerbLens
     bvh.h
     bvh.cpp
     primitives.h
+    polarity.h
+    gerberdocument.h
+    gerberdocument.cpp
+    gerbercommand.h
+    gerbercommandreader.h
+    gerbercommandreader.cpp
+    gerberstate.h
+    gerberparser.h
+    gerberparser.cpp
+    geometrybuilder.h
+    geometrybuilder.cpp
     shape.h
     shape.cpp
     capstyle.h

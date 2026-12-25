@@ -17,6 +17,8 @@ public:
 
     ~OpenGLCanvas() override;
 
+    void requestGeometryUpload();
+
 protected:
     void initializeGL() override;
     void paintGL() override;
@@ -27,6 +29,7 @@ private:
     const Camera2D &camera;
     const GerbLens::SceneGeometry &geometry;
     std::optional<GerbLens::OpenGLRenderer> renderer;
+    bool geometryDirty = false;
 };
 
 #endif // OPENGLCANVAS_H

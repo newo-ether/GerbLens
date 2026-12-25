@@ -4,6 +4,7 @@
 #include "aabb.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -12,6 +13,13 @@ namespace GerbLens {
 class BVH {
 public:
     explicit BVH(std::vector<AABB> bounds);
+
+    std::optional<AABB> rootBounds() const {
+        if (nodes.empty()) {
+            return std::nullopt;
+        }
+        return nodes.front().box;
+    }
 
     std::span<const AABB> bounds() const {
         return boxes;

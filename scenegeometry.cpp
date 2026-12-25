@@ -37,6 +37,19 @@ SceneGeometry SceneGeometry::fromShapes(const ShapeList &shapes) {
     };
 }
 
+std::optional<AABB> SceneGeometry::bounds() const {
+    auto box = roundRects.bvh().rootBounds();
+    const auto arcBox = arcs.bvh().rootBounds();
+    if (!box) {
+        return arcBox;
+    }
+    if (arcBox) {
+        box->expand(arcBox->min);
+        box->expand(arcBox->max);
+    }
+    return box;
+}
+
 void SceneGeometry::query(const AABB &area, SceneCandidates &out) const {
     out.roundRects.clear();
     out.arcs.clear();
