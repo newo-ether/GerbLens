@@ -161,6 +161,24 @@ Vector2Dd readPoint(std::string_view &text, const GerberState &state) {
     return point;
 }
 
+Vector2Dd readCenterOffset(std::string_view text,
+                          CoordinateFormat format,
+                          GerberUnit unit) {
+    const auto readAxis = [&](char axis) {
+        if (!text.starts_with(axis)) {
+            throw std::runtime_error("Missing arc center offset component.");
+        }
+        text.remove_prefix(1);
+        return readCoordinate(text, format, unit);
+    };
+
+    const Vector2Dd offset{readAxis('I'), readAxis('J')};
+    if (!text.empty()) {
+        throw std::runtime_error("Invalid arc center offset.");
+    }
+    return offset;
+}
+
 void executeExtended(std::string_view text,
                      GerberState &state,
                      GerberDocument &document) {
@@ -278,6 +296,11 @@ void executeStandard(std::string_view text,
         return;
     }
 
+    if (text == "G75") {
+        state.hasG75 = true;
+        return;
+    }
+
     auto code = takeOperationCode(text);
     if (!code && text.starts_with('D')) {
         const auto id = readApertureId(text);
@@ -302,7 +325,11 @@ void executeStandard(std::string_view text,
     }
 
     const auto point = readPoint(text, state);
-    if (!text.empty()) {
+    const bool isArc = *code == OperationCode::Draw &&
+        (state.interpolationMode == InterpolationMode::Clockwise ||
+         state.interpolationMode == InterpolationMode::Counterclockwise);
+
+    if (!isArc && !text.empty()) {
         throw std::runtime_error("Invalid operation coordinates.");
     }
 
@@ -319,11 +346,29 @@ void executeStandard(std::string_view text,
         if (!state.currentPoint || !state.currentAperture) {
             throw std::runtime_error("Missing draw start point or aperture.");
         }
-        // Older files may omit the initial G01. Never flatten an explicit arc.
-        if (state.interpolationMode && *state.interpolationMode != InterpolationMode::Linear) {
-            throw std::runtime_error("Arc interpolation is not supported yet.");
+
+        if (isArc) {
+            if (!state.hasG75) {
+                throw std::runtime_error("Missing G75 before arc.");
+            }
+
+            const auto offset = readCenterOffset(
+                text, *state.coordinateFormat, *state.unit);
+
+            document.append(ArcDraw{
+                *state.currentPoint,
+                point,
+                offset,
+                *state.currentAperture,
+                state.interpolationMode == InterpolationMode::Clockwise
+            }, state.polarity);
+
+            break;
         }
-        document.append(Draw{*state.currentPoint, point, *state.currentAperture}, state.polarity);
+
+        document.append(Draw{
+            *state.currentPoint, point, *state.currentAperture
+        }, state.polarity);
         break;
     }
     state.currentPoint = point;

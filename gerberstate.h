@@ -50,6 +50,7 @@ struct GerberState {
     Polarity polarity = Polarity::Dark;
     std::optional<InterpolationMode> interpolationMode;
     std::optional<OperationCode> lastOperation;
+    bool hasG75 = false;
 };
 
 } // namespace GerbLens
