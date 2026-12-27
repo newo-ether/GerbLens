@@ -2,7 +2,7 @@
 #define OPENGLDISPATCHER_H
 
 #include "openglbatch.h"
-#include "primitives.h"
+#include "shape.h"
 #include "renderparams.h"
 
 #include <QOpenGLFunctions_4_5_Core>
@@ -10,6 +10,7 @@
 namespace GerbLens {
 
 struct SceneGeometry;
+struct SceneCandidates;
 
 class OpenGLDispatcher {
 public:
@@ -19,9 +20,10 @@ public:
     bool initialize();
     void release();
 
-    void submit(const SceneGeometry &geometry);
-
-    void draw(const RenderParams &params);
+    bool submit(const SceneGeometry &geometry);
+    bool enableCompute();
+    bool drawIndirect(const RenderParams &params, const SceneGeometry &scene, AABB area, bool reuse);
+    bool draw(const RenderParams &params, const SceneCandidates *subset, bool reuseIndices);
 
 private:
     QOpenGLFunctions_4_5_Core &gl;
@@ -29,6 +31,9 @@ private:
     OpenGLBatch<RoundRectPOD> roundRects{gl};
     OpenGLBatch<ArcGPU> arcs{gl};
 
+    OpenGLBatch<TrianglePOD> triangles{gl};
+    std::unique_ptr<QOpenGLShaderProgram> compute;
+    bool computeFailed = false;
     GLuint vao = 0;
 };
 

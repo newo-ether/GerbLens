@@ -1,6 +1,12 @@
 #include "viewport.h"
+#include "inspection.h"
+#include <QApplication>
 #include "examplescene.h"
 #include "openglcanvas.h"
+#include "cpucanvas.h"
+#include <QOpenGLContext>
+#include <QPointer>
+#include "renderparams.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -34,11 +40,11 @@ QCursor makeZoomCursor(double dpr) {
 Viewport::Viewport(QWidget *parent, Camera2D camera):
     QWidget(parent),
     camera(camera),
-    geometry(GerbLens::SceneGeometry::fromShapes(GerbLens::createExampleScene())),
-    canvas(std::make_unique<OpenGLCanvas>(this->camera, geometry, this)),
+    geometry(std::make_shared<GerbLens::SceneGeometry>(GerbLens::createExampleScene())),
     overlay(this->camera, this),
     toolPalette(this),
     zoomCursor(makeZoomCursor(devicePixelRatioF())) {
+    setCpu(QCoreApplication::arguments().contains("--cpu") || qEnvironmentVariableIntValue("GERBLENS_CPU") != 0);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setMinimumSize(toolPalette.width() + 32, toolPalette.height() + 32);
@@ -65,6 +71,56 @@ Viewport::Viewport(QWidget *parent, Camera2D camera):
 
 Viewport::~Viewport() = default;
 
+bool Viewport::usesCpu() const {
+    return !gpu;
+}
+
+void Viewport::setCpu(bool enabled) {
+    if (canvas && usesCpu() == enabled) {
+        return;
+    }
+    if (!enabled) {
+        QOpenGLContext probe;
+        probe.setFormat(QSurfaceFormat::defaultFormat());
+        enabled = !probe.create() || probe.isOpenGLES() || probe.format().version() < qMakePair(4, 5);
+    }
+    gpu = nullptr;
+    if (enabled) {
+        canvas = std::make_unique<CpuCanvas>(camera, geometry, this);
+    }
+    else {
+        auto widget = std::make_unique<OpenGLCanvas>(camera, *geometry, this);
+        gpu = widget.get();
+        gpu->onFailure = [this, guard = QPointer<OpenGLCanvas>(gpu)] {
+            QTimer::singleShot(0, this, [this, guard] {
+                if (guard && gpu == guard.data()) {
+                    setCpu(true);
+                }
+            });
+        };
+        canvas = std::move(widget);
+    }
+    canvas->lower();
+    canvas->setGeometry(rect());
+    canvas->show();
+    emit cpuChanged(enabled);
+    refreshView();
+}
+
+void Viewport::replaceGeometry(GerbLens::SceneGeometry scene, bool upload) {
+    if (gpu) {
+        // OpenGL keeps the address of the submitted root even on style edits.
+        *geometry = std::move(scene);
+        if (upload) {
+            gpu->requestGeometryUpload();
+        }
+    }
+    else {
+        // Published CPU snapshots are immutable until the canvas joins its worker.
+        geometry = std::make_shared<GerbLens::SceneGeometry>(std::move(scene));
+    }
+}
+
 Tool Viewport::tool() const {
     return toolPalette.tool();
 }
@@ -75,17 +131,44 @@ void Viewport::setTool(Tool tool) {
 }
 
 void Viewport::setScene(GerbLens::SceneGeometry scene) {
-    geometry = std::move(scene);
-    canvas->requestGeometryUpload();
+    selected.reset();
+    replaceGeometry(std::move(scene), true);
     overlay.clear();
     fitBoard();
     setFocus();
 }
 
+void Viewport::setLayers(std::vector<GerbLens::Layer> layers, bool fit) {
+    auto scene = GerbLens::SceneGeometry::fromShapes({});
+    scene.layers = std::move(layers);
+    if (fit) {
+        setScene(std::move(scene));
+        return;
+    }
+    bool same = geometry->layers.size() == scene.layers.size();
+    for (std::size_t i = 0; same && i < scene.layers.size(); ++i) {
+        same = geometry->layers[i].geometry == scene.layers[i].geometry;
+    }
+    replaceGeometry(std::move(scene), !same);
+    refreshView();
+}
+
+QPointF Viewport::measureAt(QPointF point) const {
+    const auto p = worldAt(point);
+    return QApplication::keyboardModifiers().testFlag(Qt::AltModifier)
+        ? p : GerbLens::snapAt(*geometry, p, 9.0 / camera.scale());
+}
+
+GerbLens::AABB Viewport::viewBounds() const {
+    const auto dpr = canvas->devicePixelRatioF();
+    return GerbLens::RenderParams{camera.center(), camera.scale() * dpr,
+                                  canvas->size() * dpr}.worldBounds();
+}
+
 void Viewport::fitBoard() {
     cancelGesture();
     animationTimer.stop();
-    const auto box = geometry.bounds();
+    const auto box = geometry->bounds();
     if (!box) {
         camera = Camera2D();
         refreshView();
@@ -120,6 +203,9 @@ void Viewport::toggleToolbar() {
 }
 
 void Viewport::clearOverlay() {
+    selected.reset();
+    emit featureLocated(-1, 0);
+    emit inspected({});
     cancelGesture();
     overlay.clear();
     emit statusChanged();
@@ -154,7 +240,12 @@ void Viewport::updateCursor() {
 }
 
 void Viewport::refreshView() {
-    canvas->update();
+    if (gpu) {
+        gpu->update();
+    }
+    else {
+        static_cast<CpuCanvas *>(canvas.get())->requestFrame();
+    }
     overlay.update();
     emit statusChanged();
 }
@@ -217,13 +308,16 @@ void Viewport::beginDrag(QPointF position) {
         zoomAxis = ZoomAxis::Undecided;
     }
     else {
-        overlay.begin(worldAt(position), tool() == Tool::Measure);
+        dragOrigin = position;
+        selected.reset();
+        const bool measure = tool() == Tool::Measure;
+        overlay.begin(measure ? measureAt(position) : worldAt(position), measure);
     }
 }
 
 void Viewport::dragTo(QPointF position) {
     if (tool() != Tool::Zoom) {
-        overlay.dragTo(worldAt(position));
+        overlay.dragTo(tool() == Tool::Measure ? measureAt(position) : worldAt(position));
         return;
     }
     const QPointF delta = position - zoomAnchor;
@@ -246,7 +340,9 @@ void Viewport::cancelGesture() {
     leftDown = false;
     middleDown = false;
     panSamples.clear();
-    overlay.finish();
+    if (!selected) {
+        overlay.finish();
+    }
     updateCursor();
 }
 
@@ -370,7 +466,23 @@ void Viewport::mouseReleaseEvent(QMouseEvent *event) {
     }
     else if (finishDrag) {
         dragTo(lastMousePosition);
-        overlay.finish();
+        if (tool() == Tool::Cursor) {
+            const auto r = QRectF(worldAt(dragOrigin), worldAt(lastMousePosition)).normalized();
+            if (r.width() * camera.scale() >= 3 && r.height() * camera.scale() >= 3) {
+                selected = GerbLens::AABB{{r.left(), r.top()}, {r.right(), r.bottom()}};
+                emit featureLocated(-1, 0);
+                emit inspected({});
+            }
+            else {
+                GerbLens::FeatureLocation hit;
+                const auto text = GerbLens::inspectAt(*geometry, worldAt(lastMousePosition), &hit);
+                emit featureLocated(hit.row, hit.code);
+                emit inspected(text);
+            }
+        }
+        if (!selected) {
+            overlay.finish();
+        }
     }
     updateCursor();
     emit statusChanged();

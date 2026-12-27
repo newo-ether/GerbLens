@@ -6,6 +6,7 @@
 #include <QOpenGLWidget>
 
 #include <optional>
+#include <functional>
 
 class Camera2D;
 
@@ -18,6 +19,7 @@ public:
     ~OpenGLCanvas() override;
 
     void requestGeometryUpload();
+    std::function<void()> onFailure;
 
 protected:
     void initializeGL() override;

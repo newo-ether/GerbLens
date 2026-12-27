@@ -1,4 +1,6 @@
 #include "geometrybuilder.h"
+#include "loadcancel.h"
+#include "tessellation.h"
 #include "arc.h"
 #include "roundrect.h"
 
@@ -29,6 +31,10 @@ RoundRect makeFlash(Vector2Dd center, const RectangleAperture &aperture) {
 RoundRect makeFlash(Vector2Dd center, const ObroundAperture &aperture) {
     const Vector2Dd halfExtent{aperture.width * 0.5, aperture.height * 0.5};
     return RoundRect(center, halfExtent, std::min(halfExtent.x, halfExtent.y));
+}
+
+RoundRect makeFlash(Vector2Dd, const PathAperture &) {
+    throw std::runtime_error("Expected a simple aperture.");
 }
 
 RoundRect makeFlash(const Flash &flash, const GerberDocument &document) {
@@ -66,6 +72,10 @@ RoundRect makeDraw(const Draw &draw, const ObroundAperture &aperture) {
     }
 
     return sweepAxisAligned(draw, makeFlash(draw.start, aperture));
+}
+
+RoundRect makeDraw(const Draw &, const PathAperture &) {
+    throw std::runtime_error("A complex aperture can only be flashed.");
 }
 
 RoundRect makeDraw(const Draw &draw, const GerberDocument &document) {
@@ -230,22 +240,111 @@ ShapeList buildGeometry(const GerberDocument &document) {
 
     ShapeList shapes;
     shapes.reserve(operations.size());
+    std::unordered_map<ApertureId, std::vector<TrianglePOD>> templates;
 
     for (std::size_t i = 0; i < operations.size(); ++i) {
+        if ((i & 1023) == 0) {
+            LoadScope::checkpoint();
+        }
         const auto &op = operations[i];
         const auto order = static_cast<std::uint32_t>(i);
         RoundRect shape;
 
+        const auto meta = document.info.find(i);
+        const auto t = meta == document.info.end() ? QTransform() : meta->second.transform;
+        const double scale = std::hypot(t.m11(), t.m12());
+        const Vector2Dd axis{t.m11() / scale, t.m12() / scale};
+        const auto appendMesh = [&](const auto &mesh, Vector2Dd center) {
+            if (mesh.size() + shapes.size() > 12000000) {
+                throw std::length_error("Expanded mesh limit exceeded.");
+            }
+            for (auto tri : mesh) {
+                LoadScope::checkpoint();
+                for (auto *p : {&tri.a, &tri.b, &tri.c}) {
+                    const auto mapped = t.map(QPointF(p->x, p->y));
+                    *p = center + Vector2Dd{mapped.x(), mapped.y()};
+                }
+                tri.order = order;
+                tri.polarity = static_cast<std::uint32_t>(op.polarity);
+                shapes.push_back(std::make_unique<Triangle>(tri));
+            }
+        };
         switch (op.type) {
-        case OperationType::Flash:
-            shape = makeFlash(document.flashes()[op.index], document);
+        case OperationType::Region:
+            for (const auto &contour : document.regions()[op.index].contours) {
+                appendMesh(tessellate(contour), {});
+            }
+            continue;
+        case OperationType::Flash: {
+            const auto &flash = document.flashes()[op.index];
+            if (const auto *path = std::get_if<PathAperture>(&document.apertures.at(flash.aperture))) {
+                auto [it, inserted] = templates.try_emplace(flash.aperture);
+                if (inserted) {
+                    it->second = tessellate(path->path);
+                }
+                appendMesh(it->second, flash.position);
+                continue;
+            }
+            shape = makeFlash(flash, document);
+            shape.halfExtent *= scale;
+            shape.radius *= scale;
+            shape.axisX = axis;
             break;
-        case OperationType::Draw:
-            shape = makeDraw(document.draws()[op.index], document);
+        }
+        case OperationType::Draw: {
+            const auto &draw = document.draws()[op.index];
+            const auto &ap = document.apertures.at(draw.aperture);
+            if (auto *circle = std::get_if<CircleAperture>(&ap)) {
+                shape = makeDraw(draw, CircleAperture{circle->diameter * scale});
+            }
+            else if (t.isIdentity() && (draw.start.x == draw.end.x || draw.start.y == draw.end.y)) {
+                shape = makeDraw(draw, document);
+            }
+            else {
+                // Sweep a rectangle's four edges or an obround's centre segment.
+                const auto rr = makeFlash(Flash{draw.start, draw.aperture}, document);
+                const auto y = Vector2Dd::Perpendicular(axis);
+                const auto u = axis * ((rr.halfExtent.x - rr.radius) * scale);
+                const auto v = y * ((rr.halfExtent.y - rr.radius) * scale);
+                const auto add = [&](RoundRect part) {
+                    part.order = order;
+                    part.polarity = op.polarity;
+                    shapes.push_back(std::make_unique<RoundRect>(part));
+                };
+                const auto quad = [&](Vector2Dd a, Vector2Dd b, Vector2Dd delta) {
+                    if (Vector2Dd::Cross(b - a, delta) == 0) {
+                        return;
+                    }
+                    for (auto c : {a, b}) {
+                        TrianglePOD tri{a, b + delta, c.x == a.x && c.y == a.y ? a + delta : b,
+                                        order, static_cast<std::uint32_t>(op.polarity)};
+                        shapes.push_back(std::make_unique<Triangle>(tri));
+                    }
+                };
+                for (auto p : {draw.start, draw.end}) {
+                    add(RoundRect(p, rr.halfExtent * scale, rr.radius * scale, axis));
+                }
+                const auto delta = draw.end - draw.start;
+                if (rr.radius > 0) {
+                    for (auto d : {u + v, -u - v}) {
+                        add(RoundRect::Line(draw.start + d, draw.end + d, 2 * rr.radius * scale, CapStyle::Round));
+                    }
+                    quad(draw.start - u - v, draw.start + u + v, delta);
+                }
+                else {
+                    for (double sign : {-1., 1.}) {
+                        quad(draw.start + u * sign - v, draw.start + u * sign + v, delta);
+                        quad(draw.start + v * sign - u, draw.start + v * sign + u, delta);
+                    }
+                }
+                continue;
+            }
             break;
+        }
         case OperationType::ArcDraw: {
             const auto &draw = document.arcs()[op.index];
-            const auto aperture = arcAperture(document.apertures.at(draw.aperture));
+            auto aperture = arcAperture(document.apertures.at(draw.aperture));
+            aperture.diameter *= scale;
             appendArc(shapes, draw, aperture, order, op.polarity);
             continue;
         }

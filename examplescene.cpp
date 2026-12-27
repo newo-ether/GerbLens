@@ -7,7 +7,7 @@
 
 namespace GerbLens {
 
-ShapeList createExampleScene() {
+SceneGeometry createExampleScene() {
     using V = Vector2Dd;
     ShapeList traces, pads, silk;
 
@@ -110,13 +110,15 @@ ShapeList createExampleScene() {
         }
     }
 
-    traces.reserve(traces.size() + pads.size() + silk.size());
-    for (auto *layer : {&pads, &silk}) {
-        for (auto &shape : *layer) {
-            traces.push_back(std::move(shape));
-        }
-    }
-    return traces;
+    auto scene = SceneGeometry::fromShapes({});
+    const auto add = [&](const char *name, const ShapeList &shapes, QRgb tint) {
+        auto geometry = std::make_shared<SceneGeometry>(SceneGeometry::fromShapes(shapes));
+        scene.layers.push_back({QString::fromLatin1(name), std::move(geometry), {}, QColor::fromRgb(tint)});
+    };
+    add("Traces", traces, 0x56baff);
+    add("Pads", pads, 0xffc178);
+    add("Silkscreen", silk, 0xe1e8f2);
+    return scene;
 }
 
 } // namespace GerbLens

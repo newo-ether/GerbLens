@@ -1,4 +1,5 @@
 #include "bvh.h"
+#include "loadcancel.h"
 
 #include <algorithm>
 #include <numeric>
@@ -16,6 +17,7 @@ BVH::BVH(std::vector<AABB> bounds):
 }
 
 void BVH::build(std::size_t first, std::size_t count) {
+    LoadScope::checkpoint();
     constexpr std::size_t leafSize = 16;
     const auto begin = indices.begin() + first;
     const auto end = begin + count;

@@ -14,6 +14,9 @@ static constexpr OperationType operationTypeOf() {
     else if constexpr (std::is_same_v<T, Draw>) {
         return OperationType::Draw;
     }
+    else if constexpr (std::is_same_v<T, Region>) {
+        return OperationType::Region;
+    }
     else {
         static_assert(std::is_same_v<T, ArcDraw>,
                       "Unsupported Gerber operation type.");
@@ -43,6 +46,10 @@ static void appendOperation(std::vector<T> &data,
         data.pop_back();
         throw;
     }
+}
+
+void GerberDocument::append(const Region &region, Polarity polarity) {
+    appendOperation(regionData, operationData, region, polarity);
 }
 
 void GerberDocument::append(const Flash &flash, Polarity polarity) {

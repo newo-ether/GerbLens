@@ -2,11 +2,18 @@ layout(std430, binding = 0) readonly buffer Batch {
     Arc shapes[];
 };
 
+layout(std430, binding = 1) readonly buffer Visible {
+    uint visibleIndices[];
+};
+
+uniform bool indexed;
+uniform dvec2 pixelOffset;
 uniform dvec2 cameraCenter;
 uniform double pixelsPerUnit;
 uniform vec2 targetSize;
 
-out vec2 localPosition;
+flat out float material;
+flat out dvec2 imageCenter;
 
 flat out float radius;
 flat out float halfWidth;
@@ -16,11 +23,11 @@ flat out uint sweepType;
 flat out uint capStyle;
 
 void main() {
-    Arc shape = shapes[gl_InstanceID];
+    uint id = indexed ? visibleIndices[gl_InstanceID] : uint(gl_InstanceID);
+    Arc shape = shapes[id];
 
-    vec2 center = vec2(
-        (shape.center - cameraCenter) * pixelsPerUnit
-    );
+    imageCenter = (shape.center - cameraCenter) * pixelsPerUnit;
+    vec2 center = vec2(imageCenter - pixelOffset);
 
     radius = float(shape.radius * pixelsPerUnit);
     halfWidth = float(shape.width * pixelsPerUnit * 0.5);
@@ -106,9 +113,14 @@ void main() {
         gl_VertexID >> 1
     );
 
-    localPosition = mix(boxMin, boxMax, corner);
+    vec2 localPosition = mix(boxMin, boxMax, corner);
 
     vec2 screen = center + localPosition;
 
-    gl_Position = vec4(screen * 2.0 / targetSize, 0.0, 1.0);
+    if (excluded(shape.order)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    material = highlight != 0u ? 1.0 : float(shape.polarity);
+    gl_Position = vec4(screen * 2.0 / targetSize, float(shape.order + 1u) / 8388608.0 - 1.0, 1.0);
 }

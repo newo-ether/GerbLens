@@ -1,0 +1,68 @@
+#version 450 core
+// Compact in source order. Atomic append alone changes the order of edge blending.
+layout(local_size_x = 256) in;
+layout(std430, binding = 2) readonly buffer Boxes { dvec4 boxes[]; };
+layout(std430, binding = 3) buffer Scratch { uint words[]; };
+layout(std430, binding = 4) writeonly buffer Indices { uint visible[]; };
+layout(std430, binding = 5) writeonly buffer Draw { uvec4 command; };
+uniform dvec4 area;
+uniform uint count;
+uniform int stage;
+shared uint bits[8];
+shared uint sums[256];
+
+void main() {
+    uint group = gl_WorkGroupID.x;
+    uint lane = gl_LocalInvocationID.x;
+    uint id = gl_GlobalInvocationID.x;
+    uint groups = (count + 255u) / 256u;
+    uint word = lane / 32u;
+    uint bit = 1u << (lane % 32u);
+    uint first = groups + group * 8u;
+    if (stage == 0) {
+        if (lane < 8u) bits[lane] = 0u;
+        barrier();
+        if (id < count) {
+            dvec4 b = boxes[id];
+            if (all(lessThanEqual(b.xy, area.zw)) && all(greaterThanEqual(b.zw, area.xy)))
+                atomicOr(bits[word], bit);
+        }
+        barrier();
+        if (lane < 8u) words[first + lane] = bits[lane];
+        if (lane == 0u) {
+            uint total = 0u;
+            for (uint i = 0u; i < 8u; ++i) total += bitCount(bits[i]);
+            words[group] = total;
+        }
+    }
+    else if (stage == 1) {
+        // One group scans all block counts, each lane owns a disjoint contiguous range.
+        uint stride = (groups + 255u) / 256u;
+        uint begin = lane * stride;
+        uint end = min(groups, begin + stride);
+        uint total = 0u;
+        for (uint i = begin; i < end; ++i) total += words[i];
+        sums[lane] = total;
+        barrier();
+        for (uint step = 1u; step < 256u; step *= 2u) {
+            uint left = lane >= step ? sums[lane - step] : 0u;
+            barrier();
+            sums[lane] += left;
+            barrier();
+        }
+        uint base = sums[lane] - total;
+        for (uint i = begin; i < end; ++i) {
+            uint n = words[i];
+            words[i] = base;
+            base += n;
+        }
+        if (lane == 255u) command = uvec4(4u, sums[255], 0u, 0u);
+    }
+    else {
+        uint mask = words[first + word];
+        if ((mask & bit) == 0u) return;
+        uint dst = words[group] + bitCount(mask & (bit - 1u));
+        for (uint i = 0u; i < word; ++i) dst += bitCount(words[first + i]);
+        visible[dst] = id;
+    }
+}

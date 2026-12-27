@@ -6,7 +6,8 @@ namespace GerbLens {
 
 std::optional<GerberCommand> GerberCommandReader::next() {
     while (position < source.size() &&
-           (source[position] == '\r' || source[position] == '\n')) {
+           (source[position] == '\r' || source[position] == '\n' ||
+            source[position] == ' ' || source[position] == '\t')) {
         ++position;
     }
 

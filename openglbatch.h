@@ -2,6 +2,7 @@
 #define OPENGLBATCH_H
 
 #include "renderparams.h"
+#include "gpuculling.h"
 
 #include <QByteArray>
 #include <QDebug>
@@ -12,6 +13,7 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace GerbLens {
 
@@ -41,8 +43,9 @@ public:
         }
 
         gl.glCreateBuffers(1, &ssbo);
+        gl.glCreateBuffers(1, &indices);
 
-        if (ssbo == 0) {
+        if (ssbo == 0 || indices == 0) {
             release();
             return false;
         }
@@ -56,11 +59,17 @@ public:
             ssbo = 0;
         }
 
+        if (indices != 0) {
+            gl.glDeleteBuffers(1, &indices);
+            indices = 0;
+        }
+        indirect.release();
         program.reset();
         count = 0;
     }
 
     bool upload(std::span<const T> shapes) {
+        indirect.release();
         count = 0;
 
         if (ssbo == 0 ||
@@ -87,16 +96,48 @@ public:
         return true;
     }
 
-    void draw(const RenderParams &params) {
-        if (count == 0 || params.targetSize.isEmpty() ||
-            !(params.pixelsPerUnit > 0.0)) {
-            return;
+    bool draw(const RenderParams &params, const std::vector<std::size_t> *visible,
+              bool reuseIndices, QOpenGLShaderProgram *compute = nullptr,
+              std::span<const AABB> bounds = {}, AABB area = {}) {
+        if (count == 0 || (visible && visible->empty())) {
+            return true;
         }
-
+        if (compute && !indirect.run(*compute, bounds, area, reuseIndices)) {
+            return false;
+        }
+        GLsizei instances = count;
+        if (visible && reuseIndices) {
+            instances = static_cast<GLsizei>(packed.size());
+        }
+        else if (visible) {
+            if (visible->size() > static_cast<std::size_t>(count)) {
+                return false;
+            }
+            packed.clear();
+            packed.reserve(visible->size());
+            for (const auto index : *visible) {
+                if (index >= static_cast<std::size_t>(count)) {
+                    return false;
+                }
+                packed.push_back(static_cast<GLuint>(index));
+            }
+            instances = static_cast<GLsizei>(packed.size());
+            gl.glNamedBufferData(indices, instances * sizeof(GLuint),
+                                 packed.data(), GL_STREAM_DRAW);
+            if (gl.glGetError() != GL_NO_ERROR) {
+                return false;
+            }
+        }
         if (!program->bind()) {
-            qWarning("Failed to bind shader program.");
-            return;
+            return false;
         }
+        gl.glUniform1i(program->uniformLocation("ordered"), params.ordered);
+        gl.glUniform1i(program->uniformLocation("indexed"), visible || compute);
+        gl.glUniform1ui(program->uniformLocation("highlight"), params.highlight);
+        gl.glUniform1i(program->uniformLocation("filterGroups"), params.filterGroups);
+        gl.glUniform1i(program->uniformLocation("antialias"), params.antialias);
+        gl.glUniform2d(program->uniformLocation("pixelOffset"),
+                       params.pixelOffset.x(), params.pixelOffset.y());
 
         gl.glUniform2d(program->uniformLocation("cameraCenter"),
                        params.cameraCenter.x(), params.cameraCenter.y());
@@ -106,15 +147,25 @@ public:
                        params.targetSize.width(), params.targetSize.height());
 
         gl.glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, ssbo);
-        gl.glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+        if (compute) {
+            indirect.draw();
+        }
+        else {
+            gl.glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, visible ? indices : ssbo);
+            gl.glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, instances);
+        }
         program->release();
+        return true;
     }
 
 private:
     QOpenGLFunctions_4_5_Core &gl;
     std::unique_ptr<QOpenGLShaderProgram> program;
 
+    GpuCulling indirect{gl};
     GLuint ssbo = 0;
+    GLuint indices = 0;
+    std::vector<GLuint> packed;
     GLsizei count = 0;
 };
 

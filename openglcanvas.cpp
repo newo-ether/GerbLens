@@ -1,4 +1,5 @@
 #include "openglcanvas.h"
+#include "camera2d.h"
 
 #include <QOpenGLContext>
 #include <QtLogging>
@@ -27,6 +28,9 @@ void OpenGLCanvas::initializeGL() {
     if (!renderer->initialize()) {
         renderer.reset();
         qWarning("Failed to initialize OpenGL renderer.");
+        if (onFailure) {
+            onFailure();
+        }
         return;
     }
 
@@ -69,16 +73,21 @@ void OpenGLCanvas::paintGL() {
     const double dpr = devicePixelRatioF();
     const QSize targetSize = size() * dpr;
 
-    if (!renderer->setRenderTarget(targetSize.width(),
-                                   targetSize.height(),
-                                   dpr)) {
+    if (targetSize.isEmpty()) {
         return;
     }
 
     if (geometryDirty) {
-        renderer->submit(geometry);
-        geometryDirty = false;
+        geometryDirty = !renderer->submit(geometry);
     }
 
-    renderer->render(camera);
+    GerbLens::RenderParams params{camera.center(), camera.scale() * dpr, targetSize};
+    params.reuseVisibility = true;
+    params.interactive = true;
+    if (!renderer->render(geometry, params)) {
+        qWarning("OpenGL scene upload or draw failed.");
+        if (onFailure) {
+            onFailure();
+        }
+    }
 }

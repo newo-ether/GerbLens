@@ -1,7 +1,7 @@
 #ifndef EXAMPLESCENE_H
 #define EXAMPLESCENE_H
-#include "shape.h"
+#include "scenegeometry.h"
 namespace GerbLens {
-ShapeList createExampleScene();
+SceneGeometry createExampleScene();
 } // namespace GerbLens
 #endif // EXAMPLESCENE_H

@@ -90,19 +90,36 @@ bool OpenGLDispatcher::initialize() {
 
     const QByteArray version = "#version 450 core\n";
     const QByteArray common = version + primitives + '\n';
+    const QByteArray inspection = R"(
+        layout(std430, binding = 6) readonly buffer Operations { uvec2 features[]; };
+        layout(std430, binding = 7) readonly buffer Groups { uint shown[]; };
+        uniform uint highlight;
+        uniform bool filterGroups;
+        bool excluded(uint order) {
+            if (!filterGroups && highlight == 0u) return false;
+            uvec2 feature = features[order];
+            if (filterGroups && shown[feature.y] == 0u) return true;
+            return highlight != 0u && feature.x != highlight;
+        }
+    )";
 
-    if (!roundRects.initialize(common + roundRectVertex,
+    if (!roundRects.initialize(common + inspection + roundRectVertex,
                                version + roundRectAA + '\n' + roundRectFragment)) {
         release();
         return false;
     }
 
-    if (!arcs.initialize(common + arcVertex,
+    if (!arcs.initialize(common + inspection + arcVertex,
                          common + arcAA + '\n' + arcFragment)) {
         release();
         return false;
     }
 
+    if (!triangles.initialize(version + inspection + loadShader(":/shaders/triangle.vert"),
+                              version + loadShader(":/shaders/triangle.frag"))) {
+        release();
+        return false;
+    }
     gl.glCreateVertexArrays(1, &vao);
 
     if (vao == 0) {
@@ -114,8 +131,11 @@ bool OpenGLDispatcher::initialize() {
 }
 
 void OpenGLDispatcher::release() {
+    compute.reset();
+    computeFailed = false;
     roundRects.release();
     arcs.release();
+    triangles.release();
 
     if (vao != 0) {
         gl.glDeleteVertexArrays(1, &vao);
@@ -123,9 +143,9 @@ void OpenGLDispatcher::release() {
     }
 }
 
-void OpenGLDispatcher::submit(const SceneGeometry &geometry) {
+bool OpenGLDispatcher::submit(const SceneGeometry &geometry) {
     if (!roundRects.upload(geometry.roundRects.shapes())) {
-        qWarning("Failed to upload round rectangles.");
+        return false;
     }
 
     const auto &source = geometry.arcs.shapes();
@@ -137,22 +157,44 @@ void OpenGLDispatcher::submit(const SceneGeometry &geometry) {
         converted.push_back(toGPU(arc));
     }
 
-    if (!arcs.upload(converted)) {
-        qWarning("Failed to upload arcs.");
-    }
+    return arcs.upload(converted) && triangles.upload(geometry.triangles.shapes());
 }
 
-void OpenGLDispatcher::draw(const RenderParams &params) {
-    if (vao == 0) {
-        return;
+bool OpenGLDispatcher::enableCompute() {
+    if (!compute && !computeFailed) {
+        compute = std::make_unique<QOpenGLShaderProgram>();
+        if (!compute->addShaderFromSourceCode(QOpenGLShader::Compute, loadShader(":/shaders/visibility.comp")) ||
+            !compute->link()) {
+            qWarning() << compute->log();
+            compute.reset();
+            computeFailed = true;
+        }
     }
+    return compute != nullptr;
+}
 
+bool OpenGLDispatcher::drawIndirect(const RenderParams &params, const SceneGeometry &scene,
+                                    AABB area, bool reuse) {
     gl.glBindVertexArray(vao);
-
-    roundRects.draw(params);
-    arcs.draw(params);
-
+    const auto run = [&](auto &batch, const auto &source) {
+        return batch.draw(params, nullptr, reuse, compute.get(), source.bvh().bounds(), area);
+    };
+    const bool ok = run(roundRects, scene.roundRects) && run(arcs, scene.arcs) && run(triangles, scene.triangles);
     gl.glBindVertexArray(0);
+    return ok;
+}
+
+bool OpenGLDispatcher::draw(const RenderParams &params, const SceneCandidates *subset,
+                            bool reuseIndices) {
+    if (vao == 0) {
+        return false;
+    }
+    gl.glBindVertexArray(vao);
+    const bool ok = roundRects.draw(params, subset ? &subset->roundRects : nullptr, reuseIndices) &&
+                    arcs.draw(params, subset ? &subset->arcs : nullptr, reuseIndices) &&
+                    triangles.draw(params, subset ? &subset->triangles : nullptr, reuseIndices);
+    gl.glBindVertexArray(0);
+    return ok;
 }
 
 } // namespace GerbLens

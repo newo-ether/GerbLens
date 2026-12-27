@@ -162,6 +162,10 @@ private:
         painter.setFont(font());
         painter.setPen(ink);
         painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, label(action));
+        if (action->isChecked()) {
+            painter.setBrush(alpha > .45 ? ink : QColor(95, 179, 255));
+            painter.drawEllipse(QPointF(text.left() - 7, text.center().y()), 2.5, 2.5);
+        }
         QFont hint = font();
         hint.setPixelSize(12);
         painter.setFont(hint);

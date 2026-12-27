@@ -24,7 +24,17 @@ public:
     ToolPalette::Tool tool() const;
     void setTool(ToolPalette::Tool tool);
     void setScene(GerbLens::SceneGeometry scene);
+    const GerbLens::SceneGeometry &scene() const {
+        return *geometry;
+    }
+    GerbLens::AABB viewBounds() const;
+    std::optional<GerbLens::AABB> selection() const {
+        return selected;
+    }
+    void setLayers(std::vector<GerbLens::Layer> layers, bool fit);
     void fitBoard();
+    bool usesCpu() const;
+    void setCpu(bool enabled);
     void zoomBy(double steps);
     void toggleToolbar();
     void clearOverlay();
@@ -33,6 +43,9 @@ public:
 
 signals:
     void statusChanged();
+    void cpuChanged(bool enabled);
+    void inspected(QString text);
+    void featureLocated(int row, unsigned code);
     void shortcutPressed(Qt::Key key);
     void leftButtonPressed(QPointF position);
     void leftButtonReleased(QPointF position);
@@ -71,8 +84,10 @@ private:
     void cancelGesture();
 
     Camera2D camera;
-    GerbLens::SceneGeometry geometry;
-    std::unique_ptr<OpenGLCanvas> canvas;
+    std::shared_ptr<GerbLens::SceneGeometry> geometry;
+    std::unique_ptr<QWidget> canvas;
+    OpenGLCanvas *gpu = nullptr;
+    void replaceGeometry(GerbLens::SceneGeometry scene, bool upload);
     ToolOverlay overlay;
     ToolPalette toolPalette;
     QCursor zoomCursor;
@@ -81,6 +96,9 @@ private:
     qint64 lastTick = 0;
     std::deque<PanSample> panSamples;
     QPointF lastMousePosition;
+    std::optional<GerbLens::AABB> selected;
+    QPointF dragOrigin;
+    QPointF measureAt(QPointF point) const;
     QPointF zoomAnchor;
     double startLogScale = 0.0;
     ZoomAxis zoomAxis = ZoomAxis::Undecided;
