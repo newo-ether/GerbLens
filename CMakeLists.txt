@@ -21,154 +21,125 @@ endif()
 
 qt_standard_project_setup()
 
-qt_add_executable(GerbLens
-    main.cpp
-    loadcancel.h
-    cpucanvas.h
-    cpucanvas.cpp
-    cpurenderer.cpp
-    cpurenderer.h
-    rasterisa.h
-    rastersimd.inl
-    gpuculling.h
-    gpuculling.cpp
-    mainwindow.cpp
-    mainwindow.h
-    mainwindow.ui
-    exportdialog.h
-    exportdialog.cpp
-    imageexport.h
-    imageexport.cpp
-    pngwriter.h
-    pngwriter.cpp
-    workbenchmenu.h
-    workbenchmenu.cpp
-    roundedsurface.h
-    windowcontrols.cpp
-    windowcontrols.h
-    examplescene.h
-    examplescene.cpp
-    tooloverlay.h
-    tooloverlay.cpp
-    viewport.h
-    viewport.cpp
-    openglcanvas.h
-    openglcanvas.cpp
-    toolpalette.h
-    toolpalette.cpp
-    camera2d.h
-    camera2d.cpp
-    spring.h
-    vector2d.h
-    aabb.h
-    bvh.h
-    bvh.cpp
-    primitives.h
-    polarity.h
-    gerberdocument.h
-    gerberdocument.cpp
-    gerbercommand.h
-    gerbercommandreader.h
-    gerbercommandreader.cpp
-    gerberstate.h
-    gerberparser.h
-    gerberparser.cpp
-    inspection.h
-    inspection.cpp
-    layerpanel.h
-    layerpanel.cpp
-    aperturemacro.h
-    aperturemacro.cpp
-    tessellation.h
-    tessellation.cpp
-    geometrybuilder.h
-    geometrybuilder.cpp
-    shape.h
-    shape.cpp
-    capstyle.h
-    roundrect.h
-    roundrect.cpp
-    arc.h
-    arc.cpp
-    geometrybatch.h
-    scenegeometry.h
-    scenegeometry.cpp
-    renderer.h
-    renderparams.h
-    visibility.h
-    visibility.cpp
-    openglrenderer.h
-    openglrenderer.cpp
-    opengldispatcher.h
-    opengldispatcher.cpp
-    openglbatch.h
-)
+# The benchmark compiles the same engine with its own optimization settings.
+set(gerblens_engine
+    src/core/aabb.h
+    src/core/loadcancel.h
+    src/core/polarity.h
+    src/core/vector2d.h
 
-qt_add_resources(GerbLens "tool_icons"
-    PREFIX "/"
-    FILES
-        icons/gerblens.ico
-        icons/cursor.svg
-        icons/hand.svg
-        icons/zoom.svg
-        icons/measure.svg
+    src/gerber/aperturemacro.cpp src/gerber/aperturemacro.h
+    src/gerber/gerbercommand.h
+    src/gerber/gerbercommandreader.cpp src/gerber/gerbercommandreader.h
+    src/gerber/gerberdocument.cpp src/gerber/gerberdocument.h
+    src/gerber/gerberparser.cpp src/gerber/gerberparser.h
+    src/gerber/gerberstate.h
+
+    src/geometry/arc.cpp src/geometry/arc.h
+    src/geometry/capstyle.h
+    src/geometry/geometrybuilder.cpp src/geometry/geometrybuilder.h
+    src/geometry/primitives.h
+    src/geometry/roundrect.cpp src/geometry/roundrect.h
+    src/geometry/shape.cpp src/geometry/shape.h
+    src/geometry/tessellation.cpp src/geometry/tessellation.h
+
+    src/scene/bvh.cpp src/scene/bvh.h
+    src/scene/geometrybatch.h
+    src/scene/scenegeometry.cpp src/scene/scenegeometry.h
+
+    src/render/renderer.h
+    src/render/renderparams.h
+    src/render/visibility.cpp src/render/visibility.h
+    src/render/cpu/cpurenderer.cpp src/render/cpu/cpurenderer.h
+    src/render/cpu/rasterisa.h
+    src/render/cpu/rastersimd.inl
+    src/render/opengl/gpuculling.cpp src/render/opengl/gpuculling.h
+    src/render/opengl/openglbatch.h
+    src/render/opengl/opengldispatcher.cpp src/render/opengl/opengldispatcher.h
+    src/render/opengl/openglrenderer.cpp src/render/opengl/openglrenderer.h
+
+    src/export/imageexport.cpp src/export/imageexport.h
+    src/export/pngwriter.cpp src/export/pngwriter.h
 )
 
 set(gerblens_shaders
-        shaders/visibility.comp
-        shaders/triangle.vert
-        shaders/triangle.frag
-        shaders/primitives.glsl
-        shaders/roundrect-aa.glsl
-        shaders/roundrect.vert
-        shaders/roundrect.frag
-        shaders/arc-aa.glsl
-        shaders/arc.vert
-        shaders/arc.frag
+    src/render/opengl/shaders/visibility.comp
+    src/render/opengl/shaders/triangle.vert
+    src/render/opengl/shaders/triangle.frag
+    src/render/opengl/shaders/primitives.glsl
+    src/render/opengl/shaders/roundrect-aa.glsl
+    src/render/opengl/shaders/roundrect.vert
+    src/render/opengl/shaders/roundrect.frag
+    src/render/opengl/shaders/arc-aa.glsl
+    src/render/opengl/shaders/arc.vert
+    src/render/opengl/shaders/arc.frag
 )
 
-qt_add_resources(GerbLens "shaders" PREFIX "/" FILES ${gerblens_shaders})
+function(gerblens_configure_engine target resource_name)
+    target_sources(${target} PRIVATE ${gerblens_engine})
+    target_include_directories(${target} PRIVATE
+        src/core src/gerber src/geometry src/scene src/export
+        src/render src/render/cpu src/render/opengl
+    )
+    target_link_libraries(${target} PRIVATE Qt6::Widgets Qt6::OpenGLWidgets ZLIB::ZLIB)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE glu32)
+    endif()
+    qt_add_resources(${target} ${resource_name}
+        PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/render/opengl"
+        FILES ${gerblens_shaders}
+    )
+endfunction()
+
 # Keep the inner raster loop optimized even in interactive Debug builds.
 if(MINGW)
-    set_source_files_properties(cpurenderer.cpp imageexport.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+    set_source_files_properties(src/render/cpu/cpurenderer.cpp src/export/imageexport.cpp
+        PROPERTIES COMPILE_OPTIONS "-O3")
 endif()
 
-target_include_directories(GerbLens PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+qt_add_executable(GerbLens
+    src/app/main.cpp
+    src/core/spring.h
+    src/scene/examplescene.cpp src/scene/examplescene.h
+    src/scene/inspection.cpp src/scene/inspection.h
 
-target_link_libraries(GerbLens PRIVATE
-    Qt6::Widgets
-    Qt6::OpenGLWidgets
-    ZLIB::ZLIB
-    QWindowKit::Widgets
+    src/view/camera2d.cpp src/view/camera2d.h
+    src/view/cpucanvas.cpp src/view/cpucanvas.h
+    src/view/openglcanvas.cpp src/view/openglcanvas.h
+    src/view/tooloverlay.cpp src/view/tooloverlay.h
+    src/view/viewport.cpp src/view/viewport.h
+
+    src/ui/exportdialog.cpp src/ui/exportdialog.h
+    src/ui/layerpanel.cpp src/ui/layerpanel.h
+    src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/mainwindow.ui
+    src/ui/roundedsurface.h
+    src/ui/toolpalette.cpp src/ui/toolpalette.h
+    src/ui/windowcontrols.cpp src/ui/windowcontrols.h
+    src/ui/workbenchmenu.cpp src/ui/workbenchmenu.h
 )
-
+gerblens_configure_engine(GerbLens shaders)
+target_include_directories(GerbLens PRIVATE src/app src/view src/ui)
+target_link_libraries(GerbLens PRIVATE QWindowKit::Widgets)
+qt_add_resources(GerbLens tool_icons
+    PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/app"
+    FILES
+        src/app/icons/gerblens.ico
+        src/app/icons/cursor.svg
+        src/app/icons/hand.svg
+        src/app/icons/zoom.svg
+        src/app/icons/measure.svg
+)
 if(WIN32)
-    target_sources(GerbLens PRIVATE gerblens.rc)
-    set_source_files_properties(gerblens.rc PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/icons/gerblens.ico"
+    target_sources(GerbLens PRIVATE src/app/gerblens.rc)
+    set_source_files_properties(src/app/gerblens.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/icons/gerblens.ico"
     )
-    target_link_libraries(GerbLens PRIVATE dwmapi glu32)
+    target_link_libraries(GerbLens PRIVATE dwmapi)
 endif()
+set_target_properties(GerbLens PROPERTIES WIN32_EXECUTABLE TRUE)
 
-set_target_properties(GerbLens PROPERTIES
-    WIN32_EXECUTABLE TRUE
-)
-
-# Opt-in console benchmark. Build the same engine sources with optimizations
-# even when the GUI build directory uses the Debug configuration.
-add_executable(GerbLensBench EXCLUDE_FROM_ALL
-    benchmark.cpp
-    gerbercommandreader.cpp gerberdocument.cpp gerberparser.cpp aperturemacro.cpp
-    geometrybuilder.cpp tessellation.cpp shape.cpp arc.cpp roundrect.cpp
-    scenegeometry.cpp bvh.cpp visibility.cpp
-    cpurenderer.cpp gpuculling.cpp openglrenderer.cpp opengldispatcher.cpp
-    imageexport.cpp pngwriter.cpp
-)
-qt_add_resources(GerbLensBench "bench_shaders" PREFIX "/" FILES ${gerblens_shaders})
-target_link_libraries(GerbLensBench PRIVATE Qt6::Widgets Qt6::OpenGLWidgets ZLIB::ZLIB)
-if(WIN32)
-    target_link_libraries(GerbLensBench PRIVATE glu32)
-endif()
+add_executable(GerbLensBench EXCLUDE_FROM_ALL src/bench/benchmark.cpp)
+gerblens_configure_engine(GerbLensBench bench_shaders)
 if(MINGW)
     target_compile_options(GerbLensBench PRIVATE -O3)
 endif()

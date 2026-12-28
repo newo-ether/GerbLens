@@ -70,6 +70,20 @@ cmake --build build --target GerbLensBench --parallel
 .\build\GerbLensBench.exe .\board.gbr
 ```
 
+## Source layout
+
+All application code and embedded resources live under `src/`.
+
+| Directory | Contents |
+| --- | --- |
+| `app/`, `bench/` | Application entry point, Windows resources and icons, and the standalone benchmark |
+| `core/` | Shared math types, polarity and cancellation helpers |
+| `gerber/` | Command reader, parser, aperture macros and document model |
+| `geometry/`, `scene/` | Geometry construction, tessellation, spatial indexing and inspection |
+| `render/` | Shared rendering interfaces, `cpu/` rasterizer, and `opengl/` backend with its shaders |
+| `view/`, `ui/` | Viewport, canvases, camera and Qt widgets |
+| `export/` | Image export and PNG encoding |
+
 ## License
 
 Copyright (C) 2026 Newo Ether
